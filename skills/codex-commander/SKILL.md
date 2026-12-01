@@ -51,15 +51,16 @@ description: >-
   --prompt-file /tmp/codex-task.md
 ```
 
-- 大范围高风险重构可追加 `--worktree`，在独立 Git worktree 中执行。
-- 需要打回修改或接着改时，用 `--mode resume` 续接最近一次会话：
+- 大范围高风险重构可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID。
+- 需要打回修改或接着改时，用 `--mode resume` 并优先传入上次返回的 `--session <SESSION_ID>`（避免并发时 `--last` 续错会话）：
 
 ```bash
 ~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh \
   --mode resume \
+  --session <SESSION_ID> \
   --model gpt-6.1-sol \
   --effort high \
-  --cd /path/to/workspace \
+  --cd <EXEC_DIR> \
   --prompt-file /tmp/codex-fix.md
 ```
 
@@ -81,7 +82,7 @@ description: >-
 
 ## 第三步：独立小窗口翻译（严禁直接读原始长输出）
 
-`run_codex.sh` 结束后，只会向主对话打印 4 行元信息（`STATUS`、`OUTPUT_FILE`、`LOG_FILE` 等）。
+`run_codex.sh` 结束后，只会向主对话打印 6 行元信息（`STATUS`、`MODE/MODEL/EFFORT`、`EXEC_DIR`、`SESSION_ID`、`OUTPUT_FILE`、`LOG_FILE`）。
 
 **严禁在主对话直接 `cat` 整份 `OUTPUT_FILE` 或 `LOG_FILE`**，以免 GPT 的官僚黑话污染主对话上下文。
 
@@ -92,21 +93,21 @@ description: >-
 - `Prompt`（按模式二选一）：
 
 **模式 A（编码结果翻译）**：
-> 读取 `<OUTPUT_FILE>`（如执行失败则同时检查 `<LOG_FILE>` 末尾报错），并在 `<WORKDIR>` 执行 `git status --short` 和 `git diff`。请用最直白的人话，严格按以下 4 项输出不超过 15 行的摘要，过滤掉所有官僚黑话和客套：
-> 1. 实际改动文件（以 git diff 为准）
+> 读取 `<OUTPUT_FILE>`，并在实际执行目录 `<EXEC_DIR>` 运行 `git status --short` 和 `git diff HEAD`（如有未跟踪的新文件，一并读取其内容）；同时对照 `<LOG_FILE>` 中的实际命令输出确认验证结果。请用最直白的人话，严格按以下 4 项输出不超过 15 行的摘要，过滤掉所有官僚黑话和客套：
+> 1. 实际改动与新增文件（以 git status / git diff HEAD 为准）
 > 2. 核心逻辑改动（不超过 5 条纯事实）
-> 3. 验证命令及真实结果
-> 4. 私货警报：检查 diff 里有没有出现多余的 try/except、无意义 fallback、冒烟测试、探针、SHA-256 校验、manifest 或未要求的新文件；如果有，直接点名文件和行号。
+> 3. 验证命令及日志里的真实结果
+> 4. 私货警报：检查 diff 和新文件里有没有出现受控内部输入的多余 try/except、无意义 fallback、未要求的冒烟测试、探针、SHA-256 校验或 manifest；如果有，直接点名文件和行号。
 
 **模式 B（反向审阅结果翻译）**：
 > 读取 `<OUTPUT_FILE>`。把 Codex 的审阅意见翻译成纯事实人话清单：
-> 1. 只保留**真实存在的幻觉、API/字段错配、类型错误、明确 Bug 或逻辑矛盾**（附文件路径和行号）。
-> 2. **直接丢弃**所有“建议补充冒烟测试/探针/哈希校验/防御性兜底/日志可观测性”类的过度工程建议。
+> 1. 保留**真实存在的幻觉、API/字段错配、类型错误、明确 Bug、逻辑矛盾**，以及**针对外部不可信输入的必要校验或针对缺陷的回归测试建议**（附文件路径和行号）。
+> 2. **丢弃**与当前任务无关的仪式感工程建议（如未要求的冒烟测试、探针、SHA-256 清单、或受控内部参数的冗余防御日志）。
 > 3. 如果没有真问题，直接回复“未发现实质问题”。
 
 ## 第四步：Gemini 质检裁剪与汇报
 
-1. 根据小窗口回传的摘要：
-   - 若有**私货警报**（多余防御代码或仪式感校验），由 Gemini 直接精简删除，或写几句精简指令用 `--mode resume` 打回让 Codex 删干净。
+1. 根据小窗口回传的摘要，对关键改动文件或被标出“私货警报”的位置，由 Gemini 亲自核对对应文件/diff：
+   - 若存在多余防御代码或仪式感校验，由 Gemini 直接精简删除，或写几句精简指令用 `--mode resume --session <SESSION_ID>` 打回让 Codex 删干净。
    - 若是反向审阅发现了真实幻觉/Bug，由 Gemini 修正方案或代码。
 2. 确认干净可用后，用简洁人话向用户汇报：**改了什么、验证结果、还有没有需要注意的点**。

@@ -23,7 +23,7 @@
 
 ### 设计背景与解决的问题
 
-在实际工程开发中，两类模型的能力边界与典型缺陷高度互补：
+在作者的日常工程实践中，这两类模型呈现出明显的互补特性与常见权衡（具体表现会随模型版本与提示词而变化）：
 
 | 角色 | 核心优势 | 常见短板 |
 | :--- | :--- | :--- |
@@ -54,10 +54,10 @@ flowchart LR
    * **正向执行（`exec` / `resume`）**：由 Gemini 完成方案设计并下发边界清晰的任务书，Codex 在 `workspace-write` 沙箱中完成代码实现（大范围改动支持 `--worktree` 隔离，返工修正支持 `resume --last` 续接上下文）。
    * **反向幻觉审阅（`review`）**：当 Gemini 输出关键技术方案或直接修改核心逻辑后，调用只读模式的 Codex（`-s read-only`）对照真实代码库核查 API 存在性、类型一致性与逻辑边界。
 2. **输出隔离与防污染**
-   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 4 行结构化元信息。
-   * 随后由独立的轻量级 Subagent（`flash`）读取原始输出并核对 `git status` 与 `git diff`，剔除冗长表述与过度工程建议，仅向主窗口回传纯事实摘要及“多余防御代码预警”。
+   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 6 行结构化元信息（包含实际执行目录 `EXEC_DIR` 与会话标识 `SESSION_ID`）。
+   * 随后由独立的轻量级 Subagent（`flash`）在 `EXEC_DIR` 中核对 `git status --short`、`git diff HEAD` 及新增文件内容，并结合 `LOG_FILE` 中的命令输出验证结果，剔除冗长表述与无关工程建议，向主窗口回传纯事实摘要及“多余防御代码预警”。
 3. **基于 `git diff` 的质检门控**
-   * 主模型不直接采信执行器的自述报告，而是以真实 `git diff` 为验收基准；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理或通过 `resume` 打回精简。
+   * 主模型不直接采信执行器的自述报告，而是亲自核对关键改动文件与被标出的 diff 片段；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理或通过 `--mode resume --session <SESSION_ID>` 打回精简。
 4. **用户可控的推理档位**
    * 根据任务复杂度灵活指定 Codex 推理强度（`medium` / `high` / `xhigh`）。在当前会话尚未指定档位时，主模型先向用户确认，确认后在会话内沿用，避免无谓的算力消耗或能力不足。
 
@@ -65,11 +65,13 @@ flowchart LR
 
 ## 为什么选择 Plugin 而非 MCP？
 
-| 对比维度 | Antigravity Plugin（Rule + Skill + `codex exec`） | 第三方 Codex MCP Server |
+具体表现取决于宿主与 MCP 封装实现，但本项目选择直接通过原生 Plugin 调用 `codex exec`，以换取更低的运维与上下文开销：
+
+| 对比维度 | Antigravity Plugin（Rule + Skill + `codex exec`） | 常见第三方 Codex MCP 封装 |
 | :--- | :--- | :--- |
-| **Token 开销** | 极低（仅常驻约 15 行规则，完整手册按需加载）。 | MCP 工具 Schema 常驻每一轮对话上下文。 |
+| **Token 开销** | 极低（仅常驻约 15 行规则，完整手册按需加载）。 | 若宿主未做延迟加载，工具 Schema 通常常驻每轮上下文。 |
 | **运维复杂度** | 零常驻进程，直接调用官方 `codex` 二进制程序。 | 需额外维护与排查独立的 Node/Python 桥接服务。 |
-| **原生能力复用** | 直接使用官方 `exec`、`resume --last`、`--worktree` 与沙箱策略。 | 受限于第三方封装层的更新进度与特性覆盖。 |
+| **原生能力复用** | 直接使用官方 `exec`、`resume <SESSION_ID>`、`--worktree` 与沙箱策略。 | 受限于第三方封装层的更新进度与特性覆盖。 |
 | **上下文隔离** | 原始输出落盘 `/tmp`，经独立子窗口过滤后再进入主上下文。 | 工具返回值通常直接注入主对话上下文。 |
 
 ---
@@ -90,7 +92,7 @@ flowchart LR
 ### 前置条件
 
 * 支持全局插件的 [Google Antigravity](https://antigravity.google) 环境。
-* 本机已安装并完成登录的 [OpenAI Codex CLI](https://github.com/openai/codex)（`codex --version` 可正常输出）。
+* 本机已安装并完成登录的 [OpenAI Codex CLI](https://github.com/openai/codex)（已在 `codex-cli 0.163.0` 上实测通过 `exec`、`review` 与 `resume` 模式）。
 
 ### 安装步骤
 
@@ -136,11 +138,12 @@ chmod +x ~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts
 ```
 
 主要参数说明：
-* `--mode`：执行模式，支持 `exec`（默认）、`review`（只读核查）与 `resume`（续接目标目录最近一次会话）。
+* `--mode`：执行模式，支持 `exec`（默认）、`review`（只读核查）与 `resume`（续接历史会话）。
+* `--session`：配合 `--mode resume` 使用的会话 ID（由上一次执行的 `SESSION_ID` 返回；省略时回退为 `--last`）。
 * `--model`：指定 Codex 模型，默认读取环境变量 `CODEX_MODEL`，未设置时默认 `gpt-6.1-sol`。
 * `--effort`：推理档位，支持 `low`、`medium`、`high`、`xhigh`。
 * `--cd`：目标工作区目录。
-* `--worktree`：在独立托管的 Git worktree 中执行 `exec`。
+* `--worktree`：在独立托管的 Git worktree 中执行 `exec`（实际目录将通过 `EXEC_DIR` 返回）。
 * `--out`：自定义 Codex 最终回复的输出文件路径。
 
 ---
@@ -166,7 +169,7 @@ codex-commander/
 
 ## 安全与隐私说明
 
-* **纯本地执行**：插件完全运行在本地环境中，仅复用用户本机已配置的 Antigravity 与 Codex CLI 凭据。
+* **本地编排，无额外中转服务**：所有编排脚本均在本机运行，仅复用用户已配置的 Antigravity 与 Codex CLI 凭据；模型推理仍直接连接各自配置的云端服务。
 * **零遥测与外部代理**：不包含任何第三方后端、数据收集或外部转发逻辑。
 * **最小权限沙箱**：编码模式受限于 `workspace-write` 沙箱，审阅模式强制启用 `read-only` 只读沙箱。
 

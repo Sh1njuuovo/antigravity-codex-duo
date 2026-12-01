@@ -23,7 +23,7 @@ Instead of wrapping Codex in a heavy multi-agent framework or a persistent MCP s
 
 ### Problem Statement
 
-In day-to-day software engineering, frontier models exhibit asymmetric strengths and failure modes:
+In our day-to-day software engineering practice, pairing these two models reveals complementary strengths and recurring trade-offs (which vary by model version and prompt):
 
 | Role | Strengths | Common Failure Modes |
 | :--- | :--- | :--- |
@@ -54,10 +54,10 @@ flowchart LR
    * **Forward Execution (`exec` / `resume`)**: Gemini designs the architecture and dispatches a bounded task specification. Codex implements changes in a `workspace-write` sandbox (with optional `--worktree` isolation and `resume --last` for follow-up iterations).
    * **Reverse Hallucination Audit (`review`)**: After Gemini drafts a critical design or edits core logic, Codex runs in a `read-only` sandbox to verify API existence, type consistency, and edge-case correctness against the actual codebase.
 2. **Context Isolation (Preventing Tone Contagion)**
-   * `run_codex.sh` redirects all verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only four lines of structured metadata to the primary conversation.
-   * A dedicated lightweight subagent (`flash`) reads the raw output alongside `git status` and `git diff`, strips bureaucratic phrasing and over-engineered suggestions, and returns a concise factual brief plus a bloat alert if defensive clutter was introduced.
+   * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only compact metadata (`STATUS`, `EXEC_DIR`, `SESSION_ID`, `OUTPUT_FILE`, `LOG_FILE`) to the primary conversation.
+   * A dedicated lightweight subagent (`flash`) reads the raw output alongside `git status --short` and `git diff HEAD` (plus newly created files) inside `EXEC_DIR`, cross-checks verification output in `LOG_FILE`, and returns a concise factual brief plus a bloat alert if unnecessary defensive clutter was introduced.
 3. **Diff-First Quality Gate**
-   * Gemini never trusts self-reported execution summaries at face value. Before reporting back to the user, it audits the actual `git diff`, removes unrequested defensive branches or ceremonial validation scripts (or rejects them via `resume`), and delivers a clean summary.
+   * Gemini never trusts self-reported execution summaries at face value. Before reporting back to the user, it inspects key modified files and flagged diff sections directly, removes unrequested defensive branches or ceremonial validation scripts (or rejects them via `--mode resume --session <SESSION_ID>`), and delivers a clean summary.
 4. **User-Controlled Reasoning Effort**
    * Task complexity maps explicitly to Codex reasoning effort (`medium`, `high`, `xhigh`). When no tier has been specified in the active session, Gemini confirms the target tier with the user before dispatching work.
 
@@ -65,12 +65,14 @@ flowchart LR
 
 ## Why Plugin Instead of MCP?
 
-| Dimension | Antigravity Plugin (Rule + Skill + `codex exec`) | Third-Party Codex MCP Server |
+While exact behavior depends on the host and MCP wrapper implementation, this plugin avoids running a separate Codex MCP server for practical simplicity:
+
+| Dimension | Antigravity Plugin (Rule + Skill + `codex exec`) | Typical Third-Party Codex MCP Wrapper |
 | :--- | :--- | :--- |
-| **Context Token Cost** | Minimal (~15-line always-on rule; full playbook loaded on demand). | Permanent tool schema injected into every conversation turn. |
+| **Context Token Cost** | Minimal (~15-line always-on rule; full playbook loaded on demand). | Often injects tool schemas on every turn unless deferred by the host. |
 | **Runtime Dependencies** | Zero extra daemons or wrappers; invokes the official `codex` binary directly. | Requires maintaining and debugging a separate Node/Python MCP bridge. |
-| **Session & Isolation** | Native `codex exec resume --last`, `-s workspace-write`, `-s read-only`, and `--worktree`. | Dependent on third-party wrapper maintenance and feature parity. |
-| **Output Isolation** | Raw logs stay in `/tmp`; translated via an isolated subagent before entering main context. | Tool responses typically return raw text directly into the main context. |
+| **Session & Isolation** | Direct access to official `codex exec`, `resume <SESSION_ID>`, `-s workspace-write`, `-s read-only`, and `--worktree`. | Dependent on third-party wrapper maintenance and feature parity. |
+| **Output Isolation** | Raw logs stay in `/tmp`; translated via an isolated subagent before entering main context. | Tool responses commonly return raw text directly into the main context. |
 
 ---
 
@@ -90,7 +92,7 @@ flowchart LR
 ### Prerequisites
 
 * [Google Antigravity](https://antigravity.google) with global plugin support.
-* [OpenAI Codex CLI](https://github.com/openai/codex) installed and authenticated (`codex --version` succeeds).
+* [OpenAI Codex CLI](https://github.com/openai/codex) installed and authenticated (verified on `codex-cli 0.163.0` across `exec`, `review`, and `resume`).
 
 ### Installation
 
@@ -136,11 +138,12 @@ Once installed, start any Antigravity conversation and describe your task natura
 ```
 
 Supported flags:
-* `--mode`: `exec` (default), `review` (read-only), or `resume` (continues the latest session in `--cd`).
+* `--mode`: `exec` (default), `review` (read-only), or `resume` (continues a previous session).
+* `--session`: Target Codex session ID for `--mode resume` (returned as `SESSION_ID` by the previous run; falls back to `--last` if omitted).
 * `--model`: Target Codex model (defaults to `$CODEX_MODEL` or `gpt-6.1-sol`).
 * `--effort`: Reasoning effort (`low`, `medium`, `high`, `xhigh`).
 * `--cd`: Target workspace directory.
-* `--worktree`: Run `exec` inside an isolated managed Git worktree.
+* `--worktree`: Run `exec` inside an isolated managed Git worktree (the actual path is returned as `EXEC_DIR`).
 * `--out`: Optional output file path for Codex's final message.
 
 ---
@@ -166,8 +169,8 @@ codex-commander/
 
 ## Security & Privacy
 
-* **100% Local Execution**: This plugin runs exclusively on your local machine using your existing Antigravity and Codex CLI credentials.
-* **Zero Telemetry**: No external servers, proxies, or analytics are bundled.
+* **Local Orchestration, Zero External Proxies**: All orchestration scripts run locally using your existing Antigravity and Codex CLI credentials; model inference still connects directly to your configured cloud providers.
+* **Zero Telemetry**: No third-party backend servers, proxies, or analytics are bundled.
 * **Explicit Sandboxing**: Implementation runs under Codex's `workspace-write` sandbox (`--approve-for-me`), and audits strictly enforce `read-only` access.
 
 ---

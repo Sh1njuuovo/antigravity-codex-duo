@@ -7,6 +7,7 @@ EFFORT="medium"
 WORKDIR="$(pwd)"
 PROMPT_FILE=""
 OUT_FILE=""
+SESSION_ID=""
 USE_WORKTREE="false"
 
 while [[ $# -gt 0 ]]; do
@@ -17,6 +18,7 @@ while [[ $# -gt 0 ]]; do
     --cd) WORKDIR="$2"; shift 2 ;;
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
     --out) OUT_FILE="$2"; shift 2 ;;
+    --session) SESSION_ID="$2"; shift 2 ;;
     --worktree) USE_WORKTREE="true"; shift 1 ;;
     *)
       echo "Unknown option: $1" >&2
@@ -40,8 +42,8 @@ if [[ "$MODE" == "review" ]]; then
   cat > "$COMBINED_PROMPT" <<'EOF'
 [硬性要求 - 只读事实核查]
 1. 你只做事实核查与找错，严禁修改任何文件。
-2. 专注检查：不存在的 API/函数/字段、参数或类型错配、边界条件漏洞、逻辑矛盾。
-3. 严禁提出“增加冒烟测试、探针脚本、SHA-256 校验、manifest 清单、多余 try/except 或兜底日志”这类过度工程建议。
+2. 专注检查：不存在的 API/函数/字段、参数或类型错配、边界条件漏洞、逻辑矛盾，以及外部不可信输入缺失的必要校验。
+3. 不要提出与当前任务无关的仪式感工程建议（如未要求的冒烟测试、探针脚本、SHA-256 校验、manifest 清单或受控内部参数的冗余 try/except）。
 4. 只列真实问题（附文件与行号）和简明修改方向，没问题就直说没发现实质问题。
 
 ---
@@ -49,7 +51,7 @@ EOF
 else
   cat > "$COMBINED_PROMPT" <<'EOF'
 [硬性要求 - 极简实现红线]
-1. 最小改动原则：只做任务明确要求的事，不重构无关代码，不为已知且受控的输入加多余 try/except、fallback、兼容分支或无用抽象。
+1. 最小改动原则：只做任务明确要求的事，不重构无关代码，不为已知且受控的内部输入加多余 try/except、fallback、兼容分支或无用抽象。
 2. 严禁仪式感验证：未经明确要求，严禁编写冒烟测试、探针脚本、SHA-256 哈希校验、manifest 清单或额外审计脚本；只跑任务指定的最直接命令。
 3. 极简汇报：只列改动的文件、核心改动点、验证命令与真实结果，不写客套话、空话和长篇论证。
 
@@ -76,8 +78,14 @@ case "$MODE" in
   resume)
     (
       cd "$WORKDIR"
-      codex exec resume --last --skip-git-repo-check -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE" - \
-        < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1
+      CMD=(codex exec resume --skip-git-repo-check -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" -o "$OUT_FILE")
+      if [[ -n "$SESSION_ID" ]]; then
+        CMD+=("$SESSION_ID")
+      else
+        CMD+=(--last)
+      fi
+      CMD+=(-)
+      "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1
     ) || EXIT_CODE=$?
     ;;
   *)
@@ -86,12 +94,19 @@ case "$MODE" in
     ;;
 esac
 
+ACTUAL_DIR="$(awk -F': ' '/^workdir: /{print $2; exit}' "$LOG_FILE" || true)"
+ACTUAL_SESSION="$(awk -F': ' '/^session id: /{print $2; exit}' "$LOG_FILE" || true)"
+ACTUAL_DIR="${ACTUAL_DIR:-$WORKDIR}"
+ACTUAL_SESSION="${ACTUAL_SESSION:-$SESSION_ID}"
+
 if [[ "$EXIT_CODE" -eq 0 ]]; then
   echo "STATUS=ok"
 else
   echo "STATUS=failed (exit_code=${EXIT_CODE})"
 fi
 echo "MODE=${MODE} MODEL=${MODEL} EFFORT=${EFFORT}"
+echo "EXEC_DIR=${ACTUAL_DIR}"
+echo "SESSION_ID=${ACTUAL_SESSION}"
 echo "OUTPUT_FILE=${OUT_FILE}"
 echo "LOG_FILE=${LOG_FILE}"
 exit "$EXIT_CODE"
