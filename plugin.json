@@ -1,0 +1,9 @@
+{
+  "name": "codex-commander",
+  "description": "Gemini Neon + Codex CLI (GPT) long-term collaboration workflow: Gemini leads architecture, human communication, and diff cleanup; Codex handles heavy execution and read-only hallucination audits, with isolated summary translation to prevent tone pollution.",
+  "suggestedPrompts": [
+    "用 Codex (medium) 帮我实现这个模块",
+    "用 Codex (xhigh) 审查一下刚才的方案有没有幻觉或逻辑漏洞",
+    "把当前改动交给 Codex 重构，然后你帮我审 diff"
+  ]
+}

@@ -1,0 +1,177 @@
+<div align="center">
+
+# Codex Commander
+
+**面向 Google Antigravity 的轻量级插件：以零 MCP 架构编排 Gemini Neon 与 OpenAI Codex CLI（GPT），实现双向互补与上下文隔离的长期协作工作流。**
+
+[![Platform](https://img.shields.io/badge/Antigravity-Plugin-4285F4?logo=google&logoColor=white)](https://github.com/Sh1njuuovo/codex-commander)
+[![Runtime](https://img.shields.io/badge/Codex_CLI-Native_Exec-10A37F?logo=openai&logoColor=white)](https://github.com/openai/codex)
+[![Architecture](https://img.shields.io/badge/MCP-Zero_Overhead-orange)](#为什么选择-plugin-而非-mcp)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
+[English](./README.md) | **简体中文**
+
+</div>
+
+---
+
+## 概述
+
+**Codex Commander** 将 **Gemini Neon**（负责架构设计、需求沟通与代码精简）与 **OpenAI Codex CLI**（负责重度代码实现与细节核查）整合为一个全局持久化的 Antigravity 插件。
+
+本方案不引入重型多 Agent 编排框架，也不依赖常驻 MCP 服务，而是基于 Antigravity 原生的 **按需加载 Skill（Progressive Disclosure）**、极简常驻 **Rule** 以及对官方 `codex exec` 的轻量 Shell 封装实现。
+
+### 设计背景与解决的问题
+
+在实际工程开发中，两类模型的能力边界与典型缺陷高度互补：
+
+| 角色 | 核心优势 | 常见短板 |
+| :--- | :--- | :--- |
+| **Gemini Neon** | 全局架构规划、复杂需求拆解、清晰的自然语言沟通、面向简洁实现的代码裁剪。 | 在底层 API 签名、具体字段名称或隐蔽边界条件上偶发事实性幻觉。 |
+| **Codex CLI (GPT)** | 边界明确的多文件实现、复杂重构、本地迭代排错以及严谨的细节核查。 | 表达冗余且过度工程化，容易引入不必要的防御性代码（多余 `try/except`、兜底分支）及未要求的外围验证脚本（冒烟测试、探针、SHA-256 校验清单等）。 |
+
+此外，多模型协作中还存在一个容易被忽视的问题——**上下文风格污染（In-Context Tone Contagion）**：若将 Codex 的长篇原始输出直接注入主模型对话窗口，不仅会迅速消耗上下文预算，还会导致主模型在后续回复中模仿其冗长晦涩的表达风格。
+
+Codex Commander 通过 **双向协同**、**独立窗口脱水翻译** 与 **基于 `git diff` 的质检门控** 解决上述问题。
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    User["用户"] <-->|"清晰简洁的交互"| Gemini["Gemini Neon<br/>总指挥 / 架构设计 / 质检"]
+    Gemini -->|"1. 极简任务书 + 实现红线"| Exec["Codex CLI (exec / resume)<br/>沙箱: workspace-write"]
+    Gemini -->|"2. 反向事实核查"| Review["Codex CLI (review)<br/>沙箱: read-only"]
+    Exec -->|"原始日志与输出 -> /tmp"| Translator["独立翻译子窗口<br/>(轻量 Flash Subagent)"]
+    Review -->|"原始日志与输出 -> /tmp"| Translator
+    Translator -->|"纯事实摘要 + 过度防御预警<br/>(以 git diff 为准)"| Gemini
+```
+
+### 核心机制
+
+1. **双向互补协作**
+   * **正向执行（`exec` / `resume`）**：由 Gemini 完成方案设计并下发边界清晰的任务书，Codex 在 `workspace-write` 沙箱中完成代码实现（大范围改动支持 `--worktree` 隔离，返工修正支持 `resume --last` 续接上下文）。
+   * **反向幻觉审阅（`review`）**：当 Gemini 输出关键技术方案或直接修改核心逻辑后，调用只读模式的 Codex（`-s read-only`）对照真实代码库核查 API 存在性、类型一致性与逻辑边界。
+2. **输出隔离与防污染**
+   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 4 行结构化元信息。
+   * 随后由独立的轻量级 Subagent（`flash`）读取原始输出并核对 `git status` 与 `git diff`，剔除冗长表述与过度工程建议，仅向主窗口回传纯事实摘要及“多余防御代码预警”。
+3. **基于 `git diff` 的质检门控**
+   * 主模型不直接采信执行器的自述报告，而是以真实 `git diff` 为验收基准；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理或通过 `resume` 打回精简。
+4. **用户可控的推理档位**
+   * 根据任务复杂度灵活指定 Codex 推理强度（`medium` / `high` / `xhigh`）。在当前会话尚未指定档位时，主模型先向用户确认，确认后在会话内沿用，避免无谓的算力消耗或能力不足。
+
+---
+
+## 为什么选择 Plugin 而非 MCP？
+
+| 对比维度 | Antigravity Plugin（Rule + Skill + `codex exec`） | 第三方 Codex MCP Server |
+| :--- | :--- | :--- |
+| **Token 开销** | 极低（仅常驻约 15 行规则，完整手册按需加载）。 | MCP 工具 Schema 常驻每一轮对话上下文。 |
+| **运维复杂度** | 零常驻进程，直接调用官方 `codex` 二进制程序。 | 需额外维护与排查独立的 Node/Python 桥接服务。 |
+| **原生能力复用** | 直接使用官方 `exec`、`resume --last`、`--worktree` 与沙箱策略。 | 受限于第三方封装层的更新进度与特性覆盖。 |
+| **上下文隔离** | 原始输出落盘 `/tmp`，经独立子窗口过滤后再进入主上下文。 | 工具返回值通常直接注入主对话上下文。 |
+
+---
+
+## 任务路由与推理档位建议
+
+| 任务场景 | 主力模型 | 建议 Codex 档位 | 执行模式 |
+| :--- | :--- | :--- | :--- |
+| 论文阅读、笔记整理、架构设计、文档撰写、1–2 个文件的轻量改动 | **Gemini Neon** | 无需调用 | 直接完成 |
+| 多文件功能开发、常规 Bug 定位与修复 | **Codex CLI**（Gemini 统筹） | `medium` / `high` | `--mode exec` |
+| 大型项目推进、核心算法实现、大范围重构、复杂排错 | **Codex CLI**（Gemini 统筹） | `xhigh` | `--mode exec`（可选 `--worktree`） |
+| 核查 Gemini 方案或核心代码是否存在幻觉与边界漏洞 | **Codex CLI**（只读模式） | `high` / `xhigh` | `--mode review` |
+
+---
+
+## 快速开始
+
+### 前置条件
+
+* 支持全局插件的 [Google Antigravity](https://antigravity.google) 环境。
+* 本机已安装并完成登录的 [OpenAI Codex CLI](https://github.com/openai/codex)（`codex --version` 可正常输出）。
+
+### 安装步骤
+
+1. 将本仓库克隆至 Antigravity 全局插件目录并赋予脚本执行权限：
+
+```bash
+git clone https://github.com/Sh1njuuovo/codex-commander.git ~/.gemini/config/plugins/codex-commander
+chmod +x ~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh
+```
+
+2. 在 Antigravity 的 **Customizations** 页面确认 `codex-commander` 处于启用状态。此后所有新建对话均自动生效，无需手动引入。
+
+3. *（可选）* 在 `~/.codex/AGENTS.md` 中添加以下约束，作为 Codex 侧的双重保障：
+
+```markdown
+遵循最小必要实现原则，避免过度防御性编程，不要为已知且受控的输入添加冗余校验、异常捕获、兜底逻辑或兼容性分支；优先使用简单、直接、清晰的实现。除非用户明确要求，不要自行编写冒烟测试、探针脚本、SHA-256 哈希校验、manifest 清单或其他外围审计脚本，验证只跑最直接的必要命令。
+```
+
+---
+
+## 使用示例
+
+安装完成后，在任意新对话中直接描述任务即可：
+
+* **常规功能开发**
+  > 先与我对齐实现方案，随后调用 Codex（`high`）完成编码，并在汇报前审核 `git diff`。
+* **大范围重构**
+  > 本次涉及多模块重构，请使用 Codex（`xhigh`）配合 worktree 执行，并清理所有非必要的防御性代码。
+* **反向幻觉核查**
+  > 请用只读模式的 Codex（`high`）审阅刚才的技术方案，重点检查 API 幻觉与边界条件遗漏。
+
+### 独立脚本调用参考
+
+`run_codex.sh` 亦支持在终端中直接调用：
+
+```bash
+~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh \
+  --mode exec \
+  --model "${CODEX_MODEL:-gpt-6.1-sol}" \
+  --effort high \
+  --cd /path/to/repo \
+  --prompt-file /tmp/task.md
+```
+
+主要参数说明：
+* `--mode`：执行模式，支持 `exec`（默认）、`review`（只读核查）与 `resume`（续接目标目录最近一次会话）。
+* `--model`：指定 Codex 模型，默认读取环境变量 `CODEX_MODEL`，未设置时默认 `gpt-6.1-sol`。
+* `--effort`：推理档位，支持 `low`、`medium`、`high`、`xhigh`。
+* `--cd`：目标工作区目录。
+* `--worktree`：在独立托管的 Git worktree 中执行 `exec`。
+* `--out`：自定义 Codex 最终回复的输出文件路径。
+
+---
+
+## 目录结构
+
+```text
+codex-commander/
+├── plugin.json                               # Antigravity 插件元数据
+├── README.md                                 # 英文文档
+├── README.zh-CN.md                           # 中文文档
+├── LICENSE                                   # MIT 开源协议
+├── rules/
+│   └── AGENTS.md                             # 轻量常驻规则（路由、档位确认、防污染、diff 质检）
+└── skills/
+    └── codex-commander/
+        ├── SKILL.md                          # 按需加载的完整协作手册
+        └── scripts/
+            └── run_codex.sh                  # codex exec/review/resume 轻量封装脚本
+```
+
+---
+
+## 安全与隐私说明
+
+* **纯本地执行**：插件完全运行在本地环境中，仅复用用户本机已配置的 Antigravity 与 Codex CLI 凭据。
+* **零遥测与外部代理**：不包含任何第三方后端、数据收集或外部转发逻辑。
+* **最小权限沙箱**：编码模式受限于 `workspace-write` 沙箱，审阅模式强制启用 `read-only` 只读沙箱。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](./LICENSE) 开源。
