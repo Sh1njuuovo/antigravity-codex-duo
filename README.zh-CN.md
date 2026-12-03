@@ -87,6 +87,18 @@ flowchart LR
 
 ---
 
+## 实测案例与量化对比
+
+以下三个案例均在 `codex-cli 0.163.0`（`gpt-6.1-sol`，`effort=medium`）下真实运行并记录，完整输入输出与真实 `git diff` 见 [`examples/`](./examples/)：
+
+| 案例 | 场景 | 实测结果 | 完整记录 |
+| :--- | :--- | :--- | :--- |
+| **Case 1（A/B 对比）** | 为 Python `TaskStore` 新增 `search` / `delete` 及单元测试 | 主对话上下文摄入量从 **186 行（7.2 KB）** 降至 **18 行（约 0.7 KB）**，**压缩约 90.3%**；实际改动 `+51` 行，零冗余防御代码，6 项测试全部通过（Codex 30 秒 + 翻译约 15 秒） | [01-ab-feature-build.md](./examples/01-ab-feature-build.md) |
+| **Case 2（Worktree + 续接）** | 在含未提交改动的仓库中用 `--worktree` 修边界 Bug，再按 `SESSION_ID` 原会话补充 `remaining()` | 两轮共 **252 行（10.4 KB）** 原始日志全部隔离在 `/tmp`；主工作区零污染；累计精准改动 `+18 / -2` 行（26 秒 + 49 秒） | [02-worktree-bugfix-resume.md](./examples/02-worktree-bugfix-resume.md) |
+| **Case 3（自举审阅）** | 用只读 Codex 审阅 `codex-commander` 自身提交（`d392539` → `1c44abf`） | 精准捕获 Gemini 脑补的不存在参数（`resume --color never`）与 `--worktree` 验收盲区，同时过滤掉多余的重型改动建议 | [03-dogfood-hallucination-audit.md](./examples/03-dogfood-hallucination-audit.md) |
+
+---
+
 ## 快速开始
 
 ### 前置条件
@@ -156,6 +168,7 @@ codex-commander/
 ├── README.md                                 # 英文文档
 ├── README.zh-CN.md                           # 中文文档
 ├── LICENSE                                   # MIT 开源协议
+├── examples/                                 # 真实案例与量化对比记录
 ├── rules/
 │   └── AGENTS.md                             # 轻量常驻规则（路由、档位确认、防污染、diff 质检）
 └── skills/

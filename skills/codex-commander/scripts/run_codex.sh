@@ -64,7 +64,7 @@ cat "$PROMPT_FILE" >> "$COMBINED_PROMPT"
 EXIT_CODE=0
 case "$MODE" in
   exec)
-    CMD=(codex exec --skip-git-repo-check --approve-for-me -C "$WORKDIR" -s workspace-write -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE")
+    CMD=(codex exec --skip-git-repo-check --approve-for-me -C "$WORKDIR" -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE")
     if [[ "$USE_WORKTREE" == "true" ]]; then
       CMD+=(--worktree)
     fi

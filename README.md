@@ -87,6 +87,18 @@ While exact behavior depends on the host and MCP wrapper implementation, this pl
 
 ---
 
+## Measured Benchmarks & Showcases
+
+All walkthroughs below were executed on `codex-cli 0.163.0` (`gpt-6.1-sol`, `effort=medium`) and are documented in [`examples/`](./examples/):
+
+| Case | Scenario | Measured Result | Full Record |
+| :--- | :--- | :--- | :--- |
+| **Case 1 (A/B)** | Add `search` & `delete` + unit tests to a Python `TaskStore` | Primary chat context reduced from **186 lines (7.2 KB)** to **18 lines (~0.7 KB)** (**~90.3% smaller**); clean `+51` line diff, 0 defensive bloat, 6/6 tests passed (30 s Codex + ~15 s translation) | [01-ab-feature-build.md](./examples/01-ab-feature-build.md) |
+| **Case 2 (Worktree + Resume)** | Fix boundary bugs in a dirty repo (`--worktree`), then add `remaining()` in the same session (`--session`) | **252 lines (10.4 KB)** of raw logs kept in `/tmp`; dirty `main` workspace untouched; surgical `+18 / -2` diff verified across 2 turns (26 s + 49 s) | [02-worktree-bugfix-resume.md](./examples/02-worktree-bugfix-resume.md) |
+| **Case 3 (Dogfood Audit)** | Read-only Codex audit of `codex-commander` itself (`d392539` → `1c44abf`) | Caught a real breaking CLI hallucination (`resume --color never`) and `--worktree` diff blind spot while rejecting over-engineered scope creep | [03-dogfood-hallucination-audit.md](./examples/03-dogfood-hallucination-audit.md) |
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -156,6 +168,7 @@ codex-commander/
 ├── README.md                                 # Documentation (English)
 ├── README.zh-CN.md                           # Documentation (Simplified Chinese)
 ├── LICENSE                                   # MIT License
+├── examples/                                 # Real-world benchmark & walkthrough records
 ├── rules/
 │   └── AGENTS.md                             # Lightweight always-on routing & quality rules
 └── skills/
