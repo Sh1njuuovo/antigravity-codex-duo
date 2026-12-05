@@ -100,6 +100,8 @@ description: >-
 
 `run_codex.sh` 结束后，只会向主对话打印 6 行元信息（`STATUS`、`MODE/MODEL/EFFORT`、`EXEC_DIR`、`SESSION_ID`、`OUTPUT_FILE`、`LOG_FILE`）。
 
+**失败兜底规则**：若 `STATUS=failed`（或开启 `--worktree` 但 `EXEC_DIR=UNKNOWN`），让独立小窗口只读取 `<LOG_FILE>` 末尾报错并汇报失败原因，**严禁在未完成时输出“未发现实质问题”或“通过”**。
+
 **严禁在主对话直接 `cat` 整份 `OUTPUT_FILE` 或 `LOG_FILE`**，以免 GPT 的官僚黑话污染主对话上下文。
 
 立即调用 `invoke_subagent` 启动一个独立轻量窗口进行脱水翻译：
@@ -126,4 +128,5 @@ description: >-
 1. 根据小窗口回传的摘要，对关键改动文件或被标出“私货警报”的位置，由 Gemini 亲自核对对应文件/diff：
    - 若存在多余防御代码或仪式感校验，由 Gemini 直接精简删除，或写几句精简指令用 `--mode resume --session <SESSION_ID>` 打回让 Codex 删干净。
    - 若是反向审阅发现了真实幻觉/Bug，由 Gemini 修正方案或代码。
+   - **修改后必须重验**：只要 Gemini 在验收阶段直接改动了代码，必须重新运行任务书中的原验证命令，确认针对最终版本通过后再汇报。
 2. 确认干净可用后，用简洁人话向用户汇报：**改了什么、验证结果、还有没有需要注意的点**。

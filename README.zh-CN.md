@@ -92,7 +92,7 @@ flowchart LR
 
 ## 实测案例与量化对比
 
-以下三个案例均在 `codex-cli 0.163.0`（`gpt-6.1-sol`，`effort=medium`）下真实运行并记录，完整输入输出与真实 `git diff` 见 [`examples/`](./examples/)：
+以下三个案例均在 `codex-cli 0.163.0`（`gpt-6.1-sol`，`effort=medium`）下真实运行并记录，实测运行记录与关键 `git diff` 见 [`examples/`](./examples/)：
 
 | 案例 | 场景 | 实测结果 | 完整记录 |
 | :--- | :--- | :--- | :--- |

@@ -35,7 +35,13 @@ if [[ "$MODE" == "setup" ]]; then
     echo "ERROR=codex binary not found (checked CODEX_BIN='${CODEX_BIN}')"
     exit 1
   fi
-  VERSION="$("$RESOLVED_BIN" --version 2>/dev/null | tail -n 1 || true)"
+  if ! VERSION_OUT="$("$RESOLVED_BIN" --version 2>&1)"; then
+    echo "STATUS=failed"
+    echo "CODEX_BIN=${RESOLVED_BIN}"
+    echo "ERROR=codex --version failed"
+    exit 1
+  fi
+  VERSION="$(printf '%s\n' "$VERSION_OUT" | tail -n 1)"
   echo "STATUS=ok"
   echo "CODEX_BIN=${RESOLVED_BIN}"
   echo "CODEX_VERSION=${VERSION}"
@@ -113,7 +119,13 @@ esac
 
 ACTUAL_DIR="$(awk -F': ' '/^workdir: /{print $2; exit}' "$LOG_FILE" || true)"
 ACTUAL_SESSION="$(awk -F': ' '/^session id: /{print $2; exit}' "$LOG_FILE" || true)"
-ACTUAL_DIR="${ACTUAL_DIR:-$WORKDIR}"
+if [[ -z "$ACTUAL_DIR" ]]; then
+  if [[ "$USE_WORKTREE" == "true" ]]; then
+    ACTUAL_DIR="UNKNOWN"
+  else
+    ACTUAL_DIR="$WORKDIR"
+  fi
+fi
 ACTUAL_SESSION="${ACTUAL_SESSION:-$SESSION_ID}"
 
 if [[ "$EXIT_CODE" -eq 0 ]]; then

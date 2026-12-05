@@ -56,3 +56,5 @@ LOG_FILE=/tmp/codex-log-20261203-231843-84520.txt
 ## Key Takeaway
 
 Even on a small 2-file feature, a raw `codex exec` run produces ~185 lines (~7.2 KB) of terminal trace. `antigravity-codex-duo` keeps the entire raw transcript out of the primary conversation and delivers an audited, 18-line factual brief grounded in `git diff HEAD`.
+
+*(Scope note: The ~90.3% reduction measures raw text entering the primary conversation only; it does not include the lightweight `flash` translator subagent's own token usage or the ~15 s translation step.)*
