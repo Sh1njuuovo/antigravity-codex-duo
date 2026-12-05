@@ -1,10 +1,10 @@
-# Case 3: Dogfooding — Reverse Hallucination Audit on `codex-commander` Itself
+# Case 3: Dogfooding — Reverse Hallucination Audit on `antigravity-codex-duo` Itself
 
 **Goal:** Show a real, publicly verifiable example of Codex catching a genuine CLI hallucination written by Gemini, while Gemini filters out scope creep and ships a minimal fix.
 
 **Verifiable Git History:**
-* Before audit: [`d392539`](https://github.com/Sh1njuuovo/codex-commander/commit/d392539)
-* After audit & fix: [`1c44abf`](https://github.com/Sh1njuuovo/codex-commander/commit/1c44abf)
+* Before audit: [`d392539`](https://github.com/Sh1njuuovo/antigravity-codex-duo/commit/d392539)
+* After audit & fix: [`1c44abf`](https://github.com/Sh1njuuovo/antigravity-codex-duo/commit/1c44abf)
 
 ---
 

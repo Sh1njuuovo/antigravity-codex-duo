@@ -1,18 +1,29 @@
 ---
-name: codex-commander
+name: antigravity-codex-duo
 description: >-
-  Orchestrate the local Codex CLI (GPT) from Gemini Neon for heavy multi-file coding,
-  refactoring, hard debugging, or read-only hallucination audits of Gemini's plans and code.
-  Use whenever delegating implementation to Codex, resuming a Codex session, or running a
-  Codex fact-check/review while keeping Codex's raw output isolated from the main chat.
+  Orchestrate the local Codex CLI (GPT) from Antigravity (Gemini Neon) for heavy
+  multi-file coding, refactoring, hard debugging, or read-only hallucination audits
+  of Gemini's plans and code. Use whenever delegating implementation to Codex,
+  resuming a Codex session, checking local Codex setup, or running a read-only
+  fact-check/review while keeping Codex's raw output isolated from the main chat.
 ---
 
-# Codex Commander Playbook
+# Antigravity Codex Duo Playbook
 
 通过本机 `codex exec` 调度 GPT 完成硬核编码与反向幻觉核查，同时隔离 Codex 原始输出，防止黑话和过度工程污染主对话。
 
 脚本路径：
-`~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh`
+`~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh`
+
+## 环境自检（零 Token）
+
+首次使用或怀疑本机 Codex CLI 不可用时，先运行一次快速自检：
+
+```bash
+~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh --mode setup
+```
+
+可通过环境变量 `CODEX_BIN` 指定非默认 `codex` 路径，通过 `CODEX_MODEL` 覆盖默认模型。
 
 ## 第一步：确认模型与推理档位
 
@@ -22,9 +33,13 @@ description: >-
 
 用户确认后，本对话内直接沿用，不再重复询问。
 
-## 第二步：选择执行模式并写任务书
+## 第二步：写极简任务书并派单
 
-把任务书写入临时文件（例如 `/tmp/codex-task.md`），内容保持极简、无废话。脚本会自动在任务书前注入**反过度工程红线**，任务书本身只需写清以下 4 项：
+把任务书写入临时文件（例如 `/tmp/codex-task.md`）。编写原则：
+- **定目标与边界，不写伪代码微操**：写清要解决什么问题、外部接口契约、禁止改动范围与验收命令；不要替 Codex 写内部 `if/else` 伪代码或变量名，把内部实现空间留给 GPT。
+- **内置止损线**：明确要求连续失败 2 次或遇到需求歧义时立刻停下来汇报卡点，不要盲猜或重构无关代码。
+
+脚本会自动注入通用红线（极简实现、禁止仪式感验证、禁止大日志灌水），任务书本身只需写清 4 项：
 
 ```markdown
 ## 目标
@@ -34,7 +49,7 @@ description: >-
 （列出具体文件或目录，不写泛泛的“整个仓库”）
 
 ## 约束与禁止项
-（只列本次任务特有的业务约束；不要重复通用红线）
+（只列本次任务特有的业务约束；若连续 2 次尝试失败或存在需求歧义，立即停止并汇报卡点）
 
 ## 唯一验证方式
 （给出 1-2 条最直接的验证命令，例如 pytest tests/test_foo.py；若只需改代码不跑命令则写“无需运行额外脚本”）
@@ -43,7 +58,7 @@ description: >-
 ### 模式 A：正向执行（写代码 / 重构 / 修 Bug）
 
 ```bash
-~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh \
+~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode exec \
   --model gpt-6.1-sol \
   --effort high \
@@ -51,25 +66,26 @@ description: >-
   --prompt-file /tmp/codex-task.md
 ```
 
-- 大范围高风险重构可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID。
-- 需要打回修改或接着改时，用 `--mode resume` 并优先传入上次返回的 `--session <SESSION_ID>`（避免并发时 `--last` 续错会话）：
-
-```bash
-~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh \
-  --mode resume \
-  --session <SESSION_ID> \
-  --model gpt-6.1-sol \
-  --effort high \
-  --cd <EXEC_DIR> \
-  --prompt-file /tmp/codex-fix.md
-```
+- 大范围高风险重构或脏工作区可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID。
+- **续接 vs 开新窗规则**：
+  - **同一任务内返工/小改**：用 `--mode resume` 并优先传入上次返回的 `--session <SESSION_ID>`（避免并发时 `--last` 续错会话）：
+    ```bash
+    ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
+      --mode resume \
+      --session <SESSION_ID> \
+      --model gpt-6.1-sol \
+      --effort high \
+      --cd <EXEC_DIR> \
+      --prompt-file /tmp/codex-fix.md
+    ```
+  - **跨大阶段切换，或隔夜/长时间中断且上一阶段已验收**：不要背着庞大的冷缓存历史硬 `resume`，由 Gemini 基于现有产物和 `git diff` 写一份精简交接单，直接开全新 `--mode exec` 窗口。
 
 ### 模式 B：反向审阅（用 Codex 抓 Gemini 的幻觉）
 
 当 Gemini 刚出了关键技术方案、或直接改了核心代码，需要核查是否存在虚构 API、参数错配、边界漏判或逻辑漏洞时：
 
 ```bash
-~/.gemini/config/plugins/codex-commander/skills/codex-commander/scripts/run_codex.sh \
+~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode review \
   --model gpt-6.1-sol \
   --effort high \

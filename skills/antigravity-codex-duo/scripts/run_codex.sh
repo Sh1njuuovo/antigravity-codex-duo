@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+CODEX_BIN="${CODEX_BIN:-codex}"
 MODE="exec"
 MODEL="${CODEX_MODEL:-gpt-6.1-sol}"
 EFFORT="medium"
@@ -27,6 +28,21 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$MODE" == "setup" ]]; then
+  RESOLVED_BIN="$(command -v "$CODEX_BIN" || true)"
+  if [[ -z "$RESOLVED_BIN" ]]; then
+    echo "STATUS=missing"
+    echo "ERROR=codex binary not found (checked CODEX_BIN='${CODEX_BIN}')"
+    exit 1
+  fi
+  VERSION="$("$RESOLVED_BIN" --version 2>/dev/null | tail -n 1 || true)"
+  echo "STATUS=ok"
+  echo "CODEX_BIN=${RESOLVED_BIN}"
+  echo "CODEX_VERSION=${VERSION}"
+  echo "DEFAULT_MODEL=${MODEL} DEFAULT_EFFORT=${EFFORT}"
+  exit 0
+fi
+
 if [[ -z "$PROMPT_FILE" || ! -f "$PROMPT_FILE" ]]; then
   echo "ERROR: --prompt-file is required and must exist." >&2
   exit 2
@@ -44,7 +60,7 @@ if [[ "$MODE" == "review" ]]; then
 1. 你只做事实核查与找错，严禁修改任何文件。
 2. 专注检查：不存在的 API/函数/字段、参数或类型错配、边界条件漏洞、逻辑矛盾，以及外部不可信输入缺失的必要校验。
 3. 不要提出与当前任务无关的仪式感工程建议（如未要求的冒烟测试、探针脚本、SHA-256 校验、manifest 清单或受控内部参数的冗余 try/except）。
-4. 只列真实问题（附文件与行号）和简明修改方向，没问题就直说没发现实质问题。
+4. 禁止把大日志、整份大文件或宽泛 grep 原样打进 stdout；只列真实问题（附文件与行号）和简明修改方向，没问题就直说没发现实质问题。
 
 ---
 EOF
@@ -53,7 +69,8 @@ else
 [硬性要求 - 极简实现红线]
 1. 最小改动原则：只做任务明确要求的事，不重构无关代码，不为已知且受控的内部输入加多余 try/except、fallback、兼容分支或无用抽象。
 2. 严禁仪式感验证：未经明确要求，严禁编写冒烟测试、探针脚本、SHA-256 哈希校验、manifest 清单或额外审计脚本；只跑任务指定的最直接命令。
-3. 极简汇报：只列改动的文件、核心改动点、验证命令与真实结果，不写客套话、空话和长篇论证。
+3. 输出防灌水与止损：禁止把大日志、整份大文件或宽泛 grep 原样打进 stdout（优先精准行号或短脚本聚合）；若连续 2 次尝试失败或存在需求歧义，立即停下来汇报卡点，不要盲猜。
+4. 极简汇报：只列改动的文件、核心改动点、验证命令与真实结果，不写客套话、空话和长篇论证。
 
 ---
 EOF
@@ -64,7 +81,7 @@ cat "$PROMPT_FILE" >> "$COMBINED_PROMPT"
 EXIT_CODE=0
 case "$MODE" in
   exec)
-    CMD=(codex exec --skip-git-repo-check --approve-for-me -C "$WORKDIR" -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE")
+    CMD=("$CODEX_BIN" exec --skip-git-repo-check --approve-for-me -C "$WORKDIR" -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE")
     if [[ "$USE_WORKTREE" == "true" ]]; then
       CMD+=(--worktree)
     fi
@@ -72,13 +89,13 @@ case "$MODE" in
     "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1 || EXIT_CODE=$?
     ;;
   review)
-    codex exec --skip-git-repo-check -C "$WORKDIR" -s read-only -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE" - \
+    "$CODEX_BIN" exec --skip-git-repo-check -C "$WORKDIR" -s read-only -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" --color never -o "$OUT_FILE" - \
       < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1 || EXIT_CODE=$?
     ;;
   resume)
     (
       cd "$WORKDIR"
-      CMD=(codex exec resume --skip-git-repo-check -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" -o "$OUT_FILE")
+      CMD=("$CODEX_BIN" exec resume --skip-git-repo-check -m "$MODEL" -c "model_reasoning_effort=\"$EFFORT\"" -o "$OUT_FILE")
       if [[ -n "$SESSION_ID" ]]; then
         CMD+=("$SESSION_ID")
       else
@@ -89,7 +106,7 @@ case "$MODE" in
     ) || EXIT_CODE=$?
     ;;
   *)
-    echo "ERROR: unsupported --mode '$MODE' (use exec, review, or resume)" >&2
+    echo "ERROR: unsupported --mode '$MODE' (use setup, exec, review, or resume)" >&2
     exit 2
     ;;
 esac

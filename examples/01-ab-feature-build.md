@@ -1,6 +1,6 @@
-# Case 1: Feature Implementation A/B Comparison (Bare `codex exec` vs. `codex-commander`)
+# Case 1: Feature Implementation A/B Comparison (Bare `codex exec` vs. `antigravity-codex-duo`)
 
-**Goal:** Measure how much raw execution noise `codex-commander` keeps out of the primary Gemini conversation while delivering the same verified feature implementation.
+**Goal:** Measure how much raw execution noise `antigravity-codex-duo` keeps out of the primary Gemini conversation while delivering the same verified feature implementation.
 
 **Environment:** `codex-cli 0.163.0`, `gpt-6.1-sol` (`effort=medium`), Python 3 `unittest`.
 
@@ -16,7 +16,7 @@ Add two methods to a minimal in-memory `TaskStore` (`task_store.py`) and cover t
 
 ## Measured A/B Results
 
-| Metric | Bare `codex exec` | `codex-commander` (`exec` + isolated `flash` translator) |
+| Metric | Bare `codex exec` | `antigravity-codex-duo` (`exec` + isolated `flash` translator) |
 | :--- | :--- | :--- |
 | **Codex Wall-Clock Time** | 39 s | 30 s (+ ~15 s isolated translation) |
 | **Raw Log Volume Generated** | 186 lines / 7,245 bytes | 185 lines / 7,156 bytes (kept in `/tmp`) |
@@ -55,4 +55,4 @@ LOG_FILE=/tmp/codex-log-20261203-231843-84520.txt
 
 ## Key Takeaway
 
-Even on a small 2-file feature, a raw `codex exec` run produces ~185 lines (~7.2 KB) of terminal trace. `codex-commander` keeps the entire raw transcript out of the primary conversation and delivers an audited, 18-line factual brief grounded in `git diff HEAD`.
+Even on a small 2-file feature, a raw `codex exec` run produces ~185 lines (~7.2 KB) of terminal trace. `antigravity-codex-duo` keeps the entire raw transcript out of the primary conversation and delivers an audited, 18-line factual brief grounded in `git diff HEAD`.
