@@ -122,6 +122,9 @@ ACTUAL_SESSION="$(awk -F': ' '/^session id: /{print $2; exit}' "$LOG_FILE" || tr
 if [[ -z "$ACTUAL_DIR" ]]; then
   if [[ "$USE_WORKTREE" == "true" ]]; then
     ACTUAL_DIR="UNKNOWN"
+    if [[ "$EXIT_CODE" -eq 0 ]]; then
+      EXIT_CODE=1
+    fi
   else
     ACTUAL_DIR="$WORKDIR"
   fi
