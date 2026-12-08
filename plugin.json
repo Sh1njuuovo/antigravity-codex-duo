@@ -1,6 +1,6 @@
 {
   "name": "antigravity-codex-duo",
-  "description": "Lightweight, zero-MCP Antigravity plugin pairing Gemini Neon and OpenAI Codex CLI (GPT) in a bidirectional, context-isolated workflow.",
+  "description": "Lightweight, zero-MCP Antigravity plugin pairing your Antigravity lead agent (Gemini, Claude, etc.) with OpenAI Codex CLI in a bidirectional, context-isolated workflow.",
   "suggestedPrompts": [
     "用 Codex (medium) 帮我实现这个模块",
     "用 Codex (xhigh) 审查一下刚才的方案有没有幻觉或逻辑漏洞",

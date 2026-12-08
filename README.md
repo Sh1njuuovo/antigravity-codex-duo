@@ -2,7 +2,7 @@
 
 # Antigravity Codex Duo
 
-**A lightweight, zero-MCP Antigravity plugin pairing Gemini Neon and OpenAI Codex CLI (GPT) in a bidirectional, context-isolated workflow.**
+**A lightweight, zero-MCP Antigravity plugin pairing your Antigravity lead agent (Gemini, Claude, etc.) with OpenAI Codex CLI in a bidirectional, context-isolated workflow.**
 
 [![Platform](https://img.shields.io/badge/Antigravity-Plugin-4285F4?logo=google&logoColor=white)](https://github.com/Sh1njuuovo/antigravity-codex-duo)
 [![Runtime](https://img.shields.io/badge/Codex_CLI-Native_Exec-10A37F?logo=openai&logoColor=white)](https://github.com/openai/codex)
@@ -18,7 +18,7 @@
 
 ## Overview
 
-**Antigravity Codex Duo** pairs **Gemini Neon** (as lead architect, UI/visual owner, communicator, and reviewer) with **OpenAI Codex CLI** (as execution worker and fact-checker) into a single persistent Antigravity plugin.
+**Antigravity Codex Duo** pairs your **Antigravity lead agent** (e.g., Gemini, Claude — acting as architect, UI/visual owner, communicator, and reviewer) with **OpenAI Codex CLI** (as execution worker and fact-checker) into a single persistent Antigravity plugin.
 
 Instead of wrapping Codex in a heavy multi-agent framework or a persistent MCP server, it relies on Antigravity's native **progressive-disclosure Skills**, a minimal always-on **Rule**, and a thin Bash wrapper around `codex exec`.
 

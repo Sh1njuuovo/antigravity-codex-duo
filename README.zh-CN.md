@@ -2,7 +2,7 @@
 
 # Antigravity Codex Duo
 
-**面向 Google Antigravity 的轻量级插件：以零 MCP 架构深度协同 Gemini Neon 与 OpenAI Codex CLI（GPT），实现双向互补与上下文隔离的长期协作工作流。**
+**面向 Google Antigravity 的轻量级插件：以零 MCP 架构深度协同 Antigravity 主控 Agent（Gemini、Claude 等）与 OpenAI Codex CLI，实现双向互补与上下文隔离的长期协作工作流。**
 
 [![Platform](https://img.shields.io/badge/Antigravity-Plugin-4285F4?logo=google&logoColor=white)](https://github.com/Sh1njuuovo/antigravity-codex-duo)
 [![Runtime](https://img.shields.io/badge/Codex_CLI-Native_Exec-10A37F?logo=openai&logoColor=white)](https://github.com/openai/codex)
@@ -18,7 +18,7 @@
 
 ## 概述
 
-**Antigravity Codex Duo** 将 **Gemini Neon**（负责架构设计、前端视觉与审图、需求沟通及代码精简）与 **OpenAI Codex CLI**（负责重度代码实现与细节核查）整合为一个全局持久化的 Antigravity 插件。
+**Antigravity Codex Duo** 将 **Antigravity 主控 Agent**（如 Gemini、Claude，负责架构设计、前端视觉与审图、需求沟通及代码精简）与 **OpenAI Codex CLI**（负责重度代码实现与细节核查）整合为一个全局持久化的 Antigravity 插件。
 
 本方案不引入重型多 Agent 编排框架，也不依赖常驻 MCP 服务，而是基于 Antigravity 原生的 **按需加载 Skill（Progressive Disclosure）**、极简常驻 **Rule** 以及对官方 `codex exec` 的轻量 Bash 封装实现。
 
