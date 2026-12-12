@@ -51,9 +51,9 @@ flowchart LR
 
 ### Core Mechanisms
 
-1. **Bidirectional Collaboration & Clear Ownership**
-   * **Gemini Owns Human-Facing & Visual Work**: Architecture, frontend UI/styling (aligned visually with the user first), high-res screenshot inspection, documentation, and 1–2 file edits stay with Gemini.
-   * **Forward Execution (`exec` / `resume`)**: Gemini dispatches a bounded task specification (goals, external contracts, non-goals, and acceptance command—without micromanaging internal pseudocode, plus a 2-strike stop rule on ambiguity). Codex implements changes in a `workspace-write` sandbox (`--approve-for-me`, optional `--worktree` isolation).
+1. **Bidirectional Collaboration & Clear Ownership (Lead Plans & Reviews, Codex Builds)**
+   * **Lead Agent Owns Alignment, Docs & Micro-Edits**: Requirements, large-codebase/paper comprehension, architecture, documentation, pre-build visual alignment & high-res screenshot inspection (never feeding multi-MB images into Codex history), plus trivial few-line edits that do not justify a Codex cold start.
+   * **Forward Execution (`exec` / `resume`)**: All substantive coding (both backend and frontend once visual direction is aligned), bug fixes, tests, and refactors are dispatched to Codex via a bounded task spec (goals, external contracts, non-goals, and acceptance command—without micromanaging internal pseudocode, plus a 2-strike stop rule). Codex executes in a `workspace-write` sandbox (`--approve-for-me`, optional `--worktree`).
    * **Reverse Hallucination Audit (`review` — Falsification-First & Convergent)**: After the lead agent drafts a critical design or edits core logic, Codex runs in a `read-only` sandbox instructed to actively construct counterexamples and surface API hallucinations or boundary bugs. Follow-up re-checks (`recheck`) strictly verify closed findings and direct regressions to prevent endless unrelated nitpicking.
 2. **Context Isolation (Preventing Tone Contagion)**
    * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only compact metadata (`STATUS`, `MODE/MODEL/EFFORT`, `EXEC_DIR`, `SESSION_ID`, `OUTPUT_FILE`, `LOG_FILE`) to the primary conversation.
@@ -88,9 +88,9 @@ Users can always pick any Codex model and effort explicitly. When unspecified, t
 
 | Tier | Typical Scenarios | Recommended Model Role | Reasoning Effort | Workflow Mode |
 | :--- | :--- | :--- | :--- | :--- |
-| **L0: Lead Direct** | Literature reading, architecture design, frontend UI & visual review, docs, 1–2 file edits | **Lead Agent directly** (no Codex call) | — | Direct |
-| **L1: Light Exec / Recheck** | Scoped bug fixes, unit tests, small modules, follow-up `recheck` audits | Fast coding model (e.g., `sol` tier) or `config.toml` default | `low` / `medium` | `--mode exec` / `review` |
-| **L2: Standard Build / Audit** | Multi-file feature development, standard refactoring, first-pass hallucination audit | Active primary model in `config.toml` (e.g., `gpt-6.3-astra` / `gpt-6.2-sol`) | `medium` / `high` | `--mode exec` / `review` |
+| **L0: Lead Direct** | Papers/repo comprehension, architecture, docs, UI style alignment & screenshot review, few-line micro-edits | **Lead Agent directly** (avoids Codex cold-start cost) | — | Direct |
+| **L1: Light Exec / Recheck** | Scoped bug fixes, unit tests, single-file substantive logic, follow-up `recheck` audits | Fast coding model (e.g., `sol` tier) or `config.toml` default | `low` / `medium` | `--mode exec` / `review` |
+| **L2: Standard Build / Audit** | Frontend & backend feature implementation, multi-file refactors, first-pass hallucination audit | Active primary model in `config.toml` (e.g., `gpt-6.3-astra` / `gpt-6.2-sol`) | `medium` / `high` | `--mode exec` / `review` |
 | **L3: Heavy / Deep Debugging** | Large multi-module refactors, complex algorithms/concurrency bugs, high-risk design falsification | Latest flagship model (e.g., `gpt-6.3-astra`) | `high` / `xhigh` (or `max` if confirmed) | `--mode exec` (`--worktree`) / `review` |
 
 ---
