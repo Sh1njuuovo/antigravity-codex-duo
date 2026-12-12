@@ -63,6 +63,9 @@ flowchart LR
    * Follow-up fixes within the same task use `--mode resume --session <SESSION_ID>`; across major phase transitions or overnight breaks after a verified stage, the lead agent writes a compact handoff and starts a fresh `--mode exec` session to avoid cold-cache context bloat.
 4. **Model-Agnostic Dynamic Routing (Zero Hardcoded Models)**
    * `run_codex.sh` never hardcodes a model version: omitting `--model` / `--effort` automatically inherits your active `~/.codex/config.toml` defaults (e.g., `gpt-6.3-astra`, `gpt-6.2-sol`, or any future release). Users can override explicitly per turn, or let the lead agent recommend a tier using the L0–L3 routing matrix below.
+5. **Real-Time Local Live Dashboard (Zero Black Box, Zero Token Cost)**
+   * Powered by official `codex exec --json` event streams and a zero-dependency Python 3 stdlib server (`dashboard.py`) bound strictly to `127.0.0.1:8765`.
+   * Automatically starts when a task is dispatched and prints a clickable `DASHBOARD_URL` so you can watch the task spec, live commands & exit codes, edited files, token/cache stats, and live `git diff` in a clean light-mode workbench—without leaking a single raw line into the primary chat.
 
 ---
 
@@ -173,13 +176,15 @@ Once installed, start any Antigravity conversation and describe your task natura
 ```
 
 Supported flags & environment variables:
-* `--mode`: `setup` (zero-token environment check), `exec` (default), `review` (read-only), or `resume` (continues a previous session).
+* `--mode`: `setup` (zero-token check), `ui` (start/show local live dashboard), `exec` (default), `review` (read-only), or `resume` (continues a previous session).
 * `--session`: Target Codex session ID for `--mode resume` (returned as `SESSION_ID` by the previous run; falls back to `--last` if omitted).
 * `--model`: Optional Codex model slug override (defaults to `$CODEX_MODEL`, or inherits `~/.codex/config.toml` when unset).
 * `--effort`: Optional reasoning effort override (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`; defaults to `$CODEX_EFFORT`, or inherits `~/.codex/config.toml` when unset).
 * `--cd`: Target workspace directory.
 * `--worktree`: Run `exec` inside an isolated managed Git worktree (the actual path is returned as `EXEC_DIR`).
 * `--out`: Optional output file path for Codex's final message.
+* `--no-ui` / `CODEX_DUO_NO_UI=1`: Disable auto-starting the local dashboard.
+* `CODEX_DUO_PORT`: Local dashboard port (default `8765`, bound strictly to `127.0.0.1`).
 * `CODEX_BIN`: Optional override for the `codex` binary path (defaults to `codex` on `PATH`).
 
 ---
@@ -199,7 +204,8 @@ antigravity-codex-duo/
     └── antigravity-codex-duo/
         ├── SKILL.md                               # On-demand orchestration playbook
         └── scripts/
-            └── run_codex.sh                       # Non-interactive setup/exec/review/resume wrapper
+            ├── run_codex.sh                       # Non-interactive setup/ui/exec/review/resume wrapper
+            └── dashboard.py                       # Zero-dependency local live workbench (127.0.0.1)
 ```
 
 ---

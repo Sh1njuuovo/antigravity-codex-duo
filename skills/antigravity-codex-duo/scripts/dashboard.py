@@ -1,0 +1,1217 @@
+#!/usr/bin/env python3
+"""
+Zero-dependency local live dashboard for antigravity-codex-duo.
+Serves a clean light-mode workbench on 127.0.0.1 (localhost only) using Python 3 stdlib.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = int(os.environ.get("CODEX_DUO_PORT", "8765"))
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def get_data_dir() -> Path:
+    base = os.environ.get("CODEX_DUO_DATA_DIR")
+    if base:
+        return Path(base).expanduser()
+    return Path.home() / ".cache" / "antigravity-codex-duo"
+
+
+def get_runs_dir() -> Path:
+    d = get_data_dir() / "runs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def is_pid_alive(pid: Optional[int]) -> bool:
+    if not pid or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def extract_title(prompt_text: str, mode: str) -> str:
+    in_goal = False
+    for raw in prompt_text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("##"):
+            heading = line.lstrip("#").strip()
+            if heading in ("目标", "Goal", "Objective"):
+                in_goal = True
+            else:
+                in_goal = False
+            continue
+        if line.startswith("#") or line.startswith("---"):
+            continue
+        cleaned = re.sub(r"^[0-9]+[\.\)]\s*|^[-*]\s*", "", line)
+        if cleaned:
+            if in_goal or len(cleaned) >= 4:
+                return cleaned[:72] + ("…" if len(cleaned) > 72 else "")
+    return f"Codex {mode} run"
+
+
+def resolve_rollout_cwd(session_id: str) -> Optional[str]:
+    if not session_id:
+        return None
+    codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+    pattern = str(codex_home / "sessions" / "**" / f"*{session_id}*.jsonl")
+    matches = glob.glob(pattern, recursive=True)
+    if not matches:
+        return None
+    try:
+        with open(matches[0], "r", encoding="utf-8", errors="replace") as f:
+            first = json.loads(f.readline())
+        cwd = (first.get("payload") or {}).get("cwd")
+        return cwd if isinstance(cwd, str) and cwd else None
+    except Exception:
+        return None
+
+
+def parse_events_file(events_path: Path) -> Dict[str, Any]:
+    events: List[Dict[str, Any]] = []
+    thread_id: Optional[str] = None
+    usage: Optional[Dict[str, Any]] = None
+    commands_count = 0
+    files_changed: List[str] = []
+    last_agent_message = ""
+    warnings_count = 0
+
+    if not events_path.exists():
+        return {
+            "events": events,
+            "thread_id": thread_id,
+            "usage": usage,
+            "commands_count": commands_count,
+            "files_changed": files_changed,
+            "last_agent_message": last_agent_message,
+            "warnings_count": warnings_count,
+        }
+
+    # Merge item.started / item.updated / item.completed by item.id so live items update in place
+    item_index: Dict[str, int] = {}
+
+    with open(events_path, "r", encoding="utf-8", errors="replace") as f:
+        for idx, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                events.append({"seq": idx, "kind": "raw", "text": line[:500]})
+                continue
+
+            etype = obj.get("type", "")
+            if etype == "thread.started":
+                tid = obj.get("thread_id")
+                if tid:
+                    thread_id = tid
+                events.append({"seq": idx, "kind": "session", "thread_id": tid})
+            elif etype == "turn.started":
+                events.append({"seq": idx, "kind": "turn_started"})
+            elif etype == "turn.completed":
+                usage = obj.get("usage")
+                events.append({"seq": idx, "kind": "turn_completed", "usage": usage})
+            elif etype == "turn.failed":
+                err = obj.get("error")
+                msg = err.get("message") if isinstance(err, dict) else str(err or obj)
+                events.append({"seq": idx, "kind": "error", "severity": "error", "message": msg})
+            elif etype == "error":
+                msg = obj.get("message") or json.dumps(obj, ensure_ascii=False)
+                is_retry = "Reconnecting" in msg
+                events.append({
+                    "seq": idx,
+                    "kind": "notice" if is_retry else "error",
+                    "severity": "warn" if is_retry else "error",
+                    "message": msg,
+                })
+            elif etype in ("item.started", "item.updated", "item.completed"):
+                item = obj.get("item") if isinstance(obj.get("item"), dict) else {}
+                item_id = item.get("id") or f"anon_{idx}"
+                itype = item.get("type", "")
+
+                if itype == "error":
+                    msg = item.get("message", "")
+                    if "ignoring" in msg and "unrecognized configuration setting" in msg:
+                        warnings_count += 1
+                        continue
+                    entry = {"seq": idx, "kind": "error", "severity": "warn", "message": msg}
+                elif itype == "command_execution":
+                    status = item.get("status") or ("in_progress" if etype == "item.started" else "completed")
+                    output = item.get("aggregated_output") or ""
+                    if len(output) > 6000:
+                        output = output[:6000] + "\n… [truncated for display]"
+                    entry = {
+                        "seq": idx,
+                        "kind": "command",
+                        "id": item_id,
+                        "command": item.get("command", ""),
+                        "status": status,
+                        "exit_code": item.get("exit_code"),
+                        "output": output,
+                    }
+                    if item_id not in item_index:
+                        commands_count += 1
+                elif itype == "file_change":
+                    changes = item.get("changes") or []
+                    for ch in changes:
+                        p = ch.get("path") if isinstance(ch, dict) else None
+                        if p and p not in files_changed:
+                            files_changed.append(p)
+                    entry = {
+                        "seq": idx,
+                        "kind": "file_change",
+                        "id": item_id,
+                        "status": item.get("status", "completed"),
+                        "changes": changes,
+                    }
+                elif itype == "agent_message":
+                    text = item.get("text", "")
+                    if text:
+                        last_agent_message = text
+                    entry = {"seq": idx, "kind": "agent_message", "id": item_id, "text": text}
+                elif itype == "reasoning":
+                    text = item.get("text", "")
+                    if not text:
+                        continue
+                    entry = {"seq": idx, "kind": "reasoning", "id": item_id, "text": text}
+                elif itype == "web_search":
+                    entry = {"seq": idx, "kind": "web_search", "id": item_id, "query": item.get("query", "")}
+                elif itype == "todo_list":
+                    entry = {"seq": idx, "kind": "todo_list", "id": item_id, "items": item.get("items") or []}
+                else:
+                    entry = {
+                        "seq": idx,
+                        "kind": "other",
+                        "id": item_id,
+                        "item_type": itype,
+                        "text": json.dumps(item, ensure_ascii=False)[:400],
+                    }
+
+                if item_id in item_index and itype != "error":
+                    events[item_index[item_id]] = entry
+                else:
+                    item_index[item_id] = len(events)
+                    events.append(entry)
+
+    return {
+        "events": events,
+        "thread_id": thread_id,
+        "usage": usage,
+        "commands_count": commands_count,
+        "files_changed": files_changed,
+        "last_agent_message": last_agent_message,
+        "warnings_count": warnings_count,
+    }
+
+
+def read_live_git_diff(exec_dir: str) -> Dict[str, str]:
+    if not exec_dir or exec_dir == "UNKNOWN" or not os.path.isdir(exec_dir):
+        return {"stat": "", "patch": ""}
+    try:
+        chk = subprocess.run(
+            ["git", "-C", exec_dir, "rev-parse", "--is-inside-work-tree"],
+            capture_output=True, text=True, timeout=3,
+        )
+        if chk.returncode != 0:
+            return {"stat": "", "patch": ""}
+        stat = subprocess.run(
+            ["git", "-C", exec_dir, "diff", "--stat", "HEAD"],
+            capture_output=True, text=True, timeout=4,
+        ).stdout
+        patch = subprocess.run(
+            ["git", "-C", exec_dir, "diff", "HEAD"],
+            capture_output=True, text=True, timeout=4,
+        ).stdout
+        if len(patch) > 60000:
+            patch = patch[:60000] + "\n… [diff truncated at 60 KB]"
+        return {"stat": stat, "patch": patch}
+    except Exception:
+        return {"stat": "", "patch": ""}
+
+
+def load_run_summary(run_dir: Path) -> Optional[Dict[str, Any]]:
+    meta_path = run_dir / "meta.json"
+    if not meta_path.exists():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+    status = meta.get("status", "running")
+    pid = meta.get("pid")
+    if status == "running" and pid and not is_pid_alive(pid):
+        status = "interrupted"
+
+    started_at = meta.get("started_at") or int(run_dir.stat().st_mtime)
+    finished_at = meta.get("finished_at")
+    elapsed = (finished_at - started_at) if finished_at else max(0, int(time.time()) - started_at)
+
+    prompt_path = run_dir / "prompt.md"
+    prompt_text = prompt_path.read_text(encoding="utf-8", errors="replace") if prompt_path.exists() else ""
+    title = meta.get("title") or extract_title(prompt_text, meta.get("mode", "exec"))
+
+    parsed = parse_events_file(run_dir / "events.jsonl")
+    session_id = meta.get("session_id") or parsed["thread_id"] or ""
+    exec_dir = meta.get("exec_dir") or meta.get("workdir") or ""
+    if meta.get("use_worktree") and (not meta.get("exec_dir")) and session_id:
+        resolved = resolve_rollout_cwd(session_id)
+        if resolved:
+            exec_dir = resolved
+
+    return {
+        "run_id": run_dir.name,
+        "title": title,
+        "status": status,
+        "mode": meta.get("mode", "exec"),
+        "model": meta.get("model") or "<codex-default>",
+        "effort": meta.get("effort") or "<codex-default>",
+        "workdir": meta.get("workdir", ""),
+        "exec_dir": exec_dir,
+        "use_worktree": bool(meta.get("use_worktree")),
+        "session_id": session_id,
+        "started_at": started_at,
+        "finished_at": finished_at,
+        "elapsed_seconds": elapsed,
+        "exit_code": meta.get("exit_code"),
+        "commands_count": parsed["commands_count"],
+        "files_changed_count": len(parsed["files_changed"]),
+        "usage": parsed["usage"],
+    }
+
+
+def load_run_detail(run_id: str) -> Optional[Dict[str, Any]]:
+    if not RUN_ID_RE.match(run_id):
+        return None
+    run_dir = get_runs_dir() / run_id
+    if not run_dir.is_dir():
+        return None
+    summary = load_run_summary(run_dir)
+    if not summary:
+        return None
+
+    prompt_path = run_dir / "prompt.md"
+    out_path = run_dir / "output.txt"
+    stderr_path = run_dir / "stderr.log"
+    diff_patch_path = run_dir / "diff.patch"
+    diff_stat_path = run_dir / "diff.stat"
+
+    parsed = parse_events_file(run_dir / "events.jsonl")
+    summary["prompt"] = prompt_path.read_text(encoding="utf-8", errors="replace") if prompt_path.exists() else ""
+    summary["output"] = out_path.read_text(encoding="utf-8", errors="replace") if out_path.exists() else parsed["last_agent_message"]
+    summary["stderr"] = stderr_path.read_text(encoding="utf-8", errors="replace")[:8000] if stderr_path.exists() else ""
+    summary["events"] = parsed["events"]
+    summary["files_changed"] = parsed["files_changed"]
+    summary["warnings_count"] = parsed["warnings_count"]
+
+    if diff_patch_path.exists() or diff_stat_path.exists():
+        summary["diff_stat"] = diff_stat_path.read_text(encoding="utf-8", errors="replace") if diff_stat_path.exists() else ""
+        summary["diff_patch"] = diff_patch_path.read_text(encoding="utf-8", errors="replace") if diff_patch_path.exists() else ""
+    elif summary["mode"] != "review":
+        live_diff = read_live_git_diff(summary["exec_dir"])
+        summary["diff_stat"] = live_diff["stat"]
+        summary["diff_patch"] = live_diff["patch"]
+    else:
+        summary["diff_stat"] = ""
+        summary["diff_patch"] = ""
+
+    return summary
+
+
+def list_runs(limit: int = 40) -> List[Dict[str, Any]]:
+    runs_dir = get_runs_dir()
+    dirs = sorted(
+        [d for d in runs_dir.iterdir() if d.is_dir()],
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )[:limit]
+    result = []
+    for d in dirs:
+        s = load_run_summary(d)
+        if s:
+            result.append(s)
+    return result
+
+
+HTML_PAGE = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Antigravity × Codex Duo — 实时看板</title>
+<style>
+  :root {
+    --bg: #F8F9FA;
+    --surface: #FFFFFF;
+    --surface-subtle: #F3F4F6;
+    --border: #E5E7EB;
+    --border-strong: #D1D5DB;
+    --text: #111827;
+    --text-sec: #4B5563;
+    --text-muted: #9CA3AF;
+    --blue: #2563EB;
+    --blue-bg: #EFF6FF;
+    --green: #059669;
+    --green-bg: #ECFDF5;
+    --red: #DC2626;
+    --red-bg: #FEF2F2;
+    --amber: #D97706;
+    --amber-bg: #FFFBEB;
+    --violet: #7C3AED;
+    --violet-bg: #F5F3FF;
+    --mono: "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.55;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+  }
+  /* Sidebar */
+  .sidebar {
+    width: 288px;
+    min-width: 240px;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  .brand {
+    padding: 16px 18px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .live-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--green);
+    background: var(--green-bg);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .brand-sub {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .toggle-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .runs-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+  }
+  .run-item {
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    margin-bottom: 4px;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  .run-item:hover { background: var(--bg); }
+  .run-item.active {
+    background: var(--blue-bg);
+    border-color: #BFDBFE;
+  }
+  .run-item-top {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 4px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-running { background: var(--blue); animation: pulse 1.4s ease-in-out infinite; }
+  .dot-ok { background: var(--green); }
+  .dot-failed, .dot-interrupted { background: var(--red); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.82); }
+  }
+  .run-item-title {
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+  .run-item-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    padding-left: 15px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 1.5;
+  }
+  .badge-exec, .badge-resume { background: var(--blue-bg); color: var(--blue); }
+  .badge-review { background: var(--violet-bg); color: var(--violet); }
+  .badge-ok { background: var(--green-bg); color: var(--green); }
+  .badge-running { background: var(--blue-bg); color: var(--blue); }
+  .badge-failed, .badge-interrupted { background: var(--red-bg); color: var(--red); }
+  .badge-neutral { background: var(--surface-subtle); color: var(--text-sec); }
+
+  /* Main pane */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-sec);
+    padding: 32px;
+    text-align: center;
+  }
+  .empty-state h2 { font-size: 16px; color: var(--text); margin-bottom: 6px; }
+  .empty-state p { font-size: 13px; max-width: 420px; color: var(--text-muted); }
+
+  .header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 18px 24px 0;
+  }
+  .header-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .header-title {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    color: var(--text);
+  }
+  .header-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .timer {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--text-sec);
+    background: var(--surface-subtle);
+    padding: 3px 9px;
+    border-radius: 6px;
+  }
+  .chips {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 8px;
+    color: var(--text-sec);
+  }
+  .chip strong { color: var(--text); font-weight: 600; font-family: var(--mono); font-size: 11.5px; }
+  .chip.copyable { cursor: pointer; }
+  .chip.copyable:hover { border-color: var(--blue); color: var(--blue); }
+
+  .stats-row {
+    margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    font-size: 12px;
+    color: var(--text-sec);
+  }
+  .stat-val { font-family: var(--mono); font-weight: 600; color: var(--text); }
+
+  .tabs {
+    margin-top: 14px;
+    display: flex;
+    gap: 20px;
+  }
+  .tab {
+    padding: 8px 2px 10px;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--text-sec);
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color 0.12s, border-color 0.12s;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px 40px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .card-head {
+    padding: 10px 14px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-sec);
+  }
+  .card-body { padding: 12px 14px; }
+  details > summary {
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  pre {
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text);
+  }
+
+  /* Timeline */
+  .timeline { position: relative; padding-left: 20px; }
+  .timeline::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: 8px;
+    bottom: 8px;
+    width: 1.5px;
+    background: var(--border);
+  }
+  .ev {
+    position: relative;
+    margin-bottom: 12px;
+  }
+  .ev-dot {
+    position: absolute;
+    left: -18px;
+    top: 13px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 2px solid var(--surface);
+    background: var(--border-strong);
+  }
+  .ev-dot.cmd-run { background: var(--blue); animation: pulse 1.4s infinite; }
+  .ev-dot.cmd-ok { background: var(--green); }
+  .ev-dot.cmd-fail { background: var(--red); }
+  .ev-dot.file { background: var(--green); }
+  .ev-dot.msg { background: var(--blue); }
+  .ev-dot.warn { background: var(--amber); }
+  .ev-dot.err { background: var(--red); }
+
+  .ev-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    overflow: hidden;
+  }
+  .ev-head {
+    padding: 9px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+  }
+  .ev-cmd {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .ev-out {
+    border-top: 1px solid var(--border);
+    background: #FAFAFB;
+    padding: 10px 13px;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+  .ev-msg {
+    padding: 11px 14px;
+    font-size: 13.5px;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .ev-reasoning {
+    padding: 9px 13px;
+    font-size: 12.5px;
+    color: var(--text-sec);
+    background: #FAFAFB;
+    white-space: pre-wrap;
+  }
+  .ev-notice {
+    padding: 8px 12px;
+    font-size: 12.5px;
+    border-radius: 8px;
+    border: 1px solid #FDE68A;
+    background: var(--amber-bg);
+    color: #92400E;
+  }
+  .ev-error {
+    padding: 9px 12px;
+    font-size: 12.5px;
+    border-radius: 8px;
+    border: 1px solid #FECACA;
+    background: var(--red-bg);
+    color: #991B1B;
+  }
+  .file-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 13px; }
+  .file-chip {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    background: var(--green-bg);
+    color: var(--green);
+    padding: 2px 8px;
+    border-radius: 5px;
+  }
+
+  /* Diff viewer */
+  .diff-line { font-family: var(--mono); font-size: 12px; padding: 1px 10px; white-space: pre-wrap; word-break: break-all; }
+  .diff-add { background: #ECFDF5; color: #065F46; }
+  .diff-del { background: #FEF2F2; color: #991B1B; }
+  .diff-hunk { background: #EFF6FF; color: #1D4ED8; font-weight: 600; padding-top: 4px; padding-bottom: 4px; }
+  .diff-file { background: var(--surface-subtle); color: var(--text); font-weight: 650; padding: 6px 10px; border-top: 1px solid var(--border); }
+
+  .muted-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
+  @media (max-width: 760px) {
+    .sidebar { width: 200px; min-width: 180px; }
+    .header, .content { padding-left: 14px; padding-right: 14px; }
+  }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-row">
+        <span class="brand-title">Antigravity × Codex</span>
+        <span class="live-pill" id="connPill"><span class="live-dot"></span>Live</span>
+      </div>
+      <div class="brand-sub">
+        <span id="runCount">0 个任务</span>
+        <label class="toggle-label">
+          <input type="checkbox" id="autoFollow" checked>
+          <span>自动追踪最新</span>
+        </label>
+      </div>
+    </div>
+    <div class="runs-list" id="runsList"></div>
+  </aside>
+
+  <main class="main" id="mainPane">
+    <div class="empty-state">
+      <h2>等待 Codex 任务派发</h2>
+      <p>当主控 Agent 调用 antigravity-codex-duo 派发任务时，这里会实时展示任务书、每一步命令与文件改动、Token 统计和真实 git diff。</p>
+    </div>
+  </main>
+
+<script>
+let runs = [];
+let selectedId = null;
+let activeTab = 'timeline';
+let currentDetail = null;
+let lastHash = '';
+
+function esc(s) {
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m > 0 ? `${m}m ${String(s).padStart(2,'0')}s` : `${s}s`;
+}
+
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function statusLabel(st) {
+  if (st === 'running') return '执行中';
+  if (st === 'ok') return '已完成';
+  if (st === 'interrupted') return '已中断';
+  return '失败';
+}
+
+function copyText(text, el) {
+  if (!text) return;
+  navigator.clipboard?.writeText(text);
+  const old = el.innerHTML;
+  el.innerHTML = '已复制';
+  setTimeout(() => { el.innerHTML = old; }, 1000);
+}
+
+function renderSidebar() {
+  document.getElementById('runCount').textContent = `${runs.length} 个任务`;
+  const box = document.getElementById('runsList');
+  if (!runs.length) {
+    box.innerHTML = '<div style="padding:20px 12px;color:var(--text-muted);font-size:12.5px;text-align:center;">暂无运行记录</div>';
+    return;
+  }
+  box.innerHTML = runs.map(r => `
+    <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" onclick="selectRun('${esc(r.run_id)}', true)">
+      <div class="run-item-top">
+        <span class="dot dot-${esc(r.status)}"></span>
+        <span class="run-item-title" title="${esc(r.title)}">${esc(r.title)}</span>
+      </div>
+      <div class="run-item-meta">
+        <span class="badge badge-${esc(r.mode)}">${esc(r.mode)}</span>
+        <span>${esc(r.model)}</span>
+        <span>·</span>
+        <span>${fmtDur(r.elapsed_seconds)}</span>
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderDiff(stat, patch) {
+  if (!stat && !patch) {
+    return '<div class="card"><div class="card-body" style="color:var(--text-muted);">当前无代码改动（只读审阅或尚未修改文件）。</div></div>';
+  }
+  let html = '';
+  if (stat) {
+    html += `<div class="card"><div class="card-head"><span>改动统计 (git diff --stat HEAD)</span></div><div class="card-body"><pre>${esc(stat)}</pre></div></div>`;
+  }
+  if (patch) {
+    const lines = patch.split('\n').map(line => {
+      if (line.startsWith('diff --git ')) return `<div class="diff-line diff-file">${esc(line.replace('diff --git ', ''))}</div>`;
+      if (line.startsWith('@@')) return `<div class="diff-line diff-hunk">${esc(line)}</div>`;
+      if (line.startsWith('+') && !line.startsWith('+++')) return `<div class="diff-line diff-add">${esc(line)}</div>`;
+      if (line.startsWith('-') && !line.startsWith('---')) return `<div class="diff-line diff-del">${esc(line)}</div>`;
+      return `<div class="diff-line">${esc(line)}</div>`;
+    }).join('');
+    html += `<div class="card"><div class="card-head"><span>详细变更 (git diff HEAD)</span></div><div>${lines}</div></div>`;
+  }
+  return html;
+}
+
+function renderTimeline(d) {
+  let html = '';
+  if (d.prompt) {
+    html += `
+      <details class="card" open>
+        <summary class="card-head">
+          <span>📋 主控派发任务书（点击折叠/展开）</span>
+          <span style="font-weight:400;color:var(--text-muted);">${d.prompt.length} 字符</span>
+        </summary>
+        <div class="card-body"><pre>${esc(d.prompt)}</pre></div>
+      </details>
+    `;
+  }
+
+  const items = (d.events || []).filter(e => !['session', 'turn_started', 'turn_completed'].includes(e.kind));
+  if (!items.length) {
+    html += `<div class="card"><div class="card-body" style="color:var(--text-sec);">${
+      d.status === 'running' ? 'Codex 已启动，正在分析任务与读取上下文…' : '暂无事件记录。'
+    }</div></div>`;
+    return html;
+  }
+
+  html += '<div class="timeline">';
+  for (const e of items) {
+    if (e.kind === 'command') {
+      const running = e.status === 'in_progress';
+      const failed = !running && e.exit_code !== 0 && e.exit_code !== null;
+      const dotCls = running ? 'cmd-run' : (failed ? 'cmd-fail' : 'cmd-ok');
+      const pill = running
+        ? '<span class="badge badge-running">运行中…</span>'
+        : (failed ? `<span class="badge badge-failed">exit ${esc(e.exit_code)}</span>` : '<span class="badge badge-ok">exit 0</span>');
+      const hasOut = e.output && e.output.trim().length > 0;
+      html += `
+        <div class="ev">
+          <span class="ev-dot ${dotCls}"></span>
+          <details class="ev-card" ${failed ? 'open' : ''}>
+            <summary class="ev-head">
+              <span class="ev-cmd" title="${esc(e.command)}">$ ${esc(e.command)}</span>
+              ${pill}
+            </summary>
+            ${hasOut ? `<div class="ev-out"><pre>${esc(e.output)}</pre></div>` : ''}
+          </details>
+        </div>`;
+    } else if (e.kind === 'file_change') {
+      const chips = (e.changes || []).map(c => `<span class="file-chip">${esc(c.kind || 'edit')}: ${esc(c.path || '')}</span>`).join('');
+      html += `
+        <div class="ev">
+          <span class="ev-dot file"></span>
+          <div class="ev-card">
+            <div class="ev-head" style="border-bottom:1px solid var(--border);background:var(--bg);">
+              <span style="font-weight:600;color:var(--text-sec);">修改文件</span>
+              <span class="badge badge-ok">${esc(e.status || 'completed')}</span>
+            </div>
+            <div class="file-chips">${chips || '<span class="muted-note">文件已更新</span>'}</div>
+          </div>
+        </div>`;
+    } else if (e.kind === 'agent_message') {
+      html += `
+        <div class="ev">
+          <span class="ev-dot msg"></span>
+          <div class="ev-card">
+            <div class="ev-head" style="border-bottom:1px solid var(--border);background:var(--blue-bg);">
+              <span style="font-weight:600;color:var(--blue);">Codex 发言</span>
+            </div>
+            <div class="ev-msg">${esc(e.text)}</div>
+          </div>
+        </div>`;
+    } else if (e.kind === 'reasoning') {
+      html += `
+        <div class="ev">
+          <span class="ev-dot"></span>
+          <details class="ev-card">
+            <summary class="ev-head" style="color:var(--text-sec);"><span>思考摘要</span></summary>
+            <div class="ev-reasoning">${esc(e.text)}</div>
+          </details>
+        </div>`;
+    } else if (e.kind === 'notice') {
+      html += `<div class="ev"><span class="ev-dot warn"></span><div class="ev-notice">${esc(e.message)}</div></div>`;
+    } else if (e.kind === 'error') {
+      html += `<div class="ev"><span class="ev-dot err"></span><div class="ev-error">${esc(e.message)}</div></div>`;
+    } else if (e.kind === 'web_search') {
+      html += `<div class="ev"><span class="ev-dot msg"></span><div class="ev-card"><div class="ev-head"><span>🔍 搜索：${esc(e.query)}</span></div></div></div>`;
+    }
+  }
+  html += '</div>';
+  if (d.warnings_count > 0) {
+    html += `<div class="muted-note">已自动折叠 ${d.warnings_count} 条 Codex 配置忽略警告。</div>`;
+  }
+  return html;
+}
+
+function renderOutput(d) {
+  let html = `<div class="card"><div class="card-head"><span>Codex 最终回复 (output.txt)</span></div><div class="card-body"><pre>${esc(d.output || '（尚未生成最终回复）')}</pre></div></div>`;
+  if (d.stderr && d.stderr.trim()) {
+    html += `<div class="card"><div class="card-head" style="color:var(--red);"><span>错误日志 (stderr.log)</span></div><div class="card-body"><pre>${esc(d.stderr)}</pre></div></div>`;
+  }
+  return html;
+}
+
+function renderMain(d) {
+  if (!d) return;
+  const u = d.usage || {};
+  let tokenHtml = '';
+  if (u.input_tokens) {
+    const cachePct = u.cached_input_tokens ? Math.round((u.cached_input_tokens / u.input_tokens) * 100) : 0;
+    tokenHtml = `<span>Token 输入 <span class="stat-val">${u.input_tokens.toLocaleString()}</span>（缓存 ${cachePct}%）· 输出 <span class="stat-val">${(u.output_tokens || 0).toLocaleString()}</span></span>`;
+  }
+
+  let bodyHtml = '';
+  if (activeTab === 'timeline') bodyHtml = renderTimeline(d);
+  else if (activeTab === 'diff') bodyHtml = renderDiff(d.diff_stat, d.diff_patch);
+  else bodyHtml = renderOutput(d);
+
+  const pane = document.getElementById('mainPane');
+  const prevScroll = pane.querySelector('.content')?.scrollTop || 0;
+
+  pane.innerHTML = `
+    <div class="header">
+      <div class="header-top">
+        <div class="header-title">${esc(d.title)}</div>
+        <div class="header-status">
+          <span class="badge badge-${esc(d.status)}">${statusLabel(d.status)}</span>
+          <span class="timer">${fmtDur(d.elapsed_seconds)}</span>
+        </div>
+      </div>
+      <div class="chips">
+        <span class="chip">模式 <strong>${esc(d.mode)}</strong></span>
+        <span class="chip">模型 <strong>${esc(d.model)}</strong></span>
+        <span class="chip">推理 <strong>${esc(d.effort)}</strong></span>
+        ${d.use_worktree ? '<span class="chip">隔离 <strong>worktree</strong></span>' : ''}
+        ${d.session_id ? `<span class="chip copyable" title="点击复制 Session ID" onclick="copyText('${esc(d.session_id)}', this)">Session <strong>${esc(d.session_id.slice(0, 12))}…</strong></span>` : ''}
+        ${d.exec_dir ? `<span class="chip copyable" title="点击复制目录：${esc(d.exec_dir)}" onclick="copyText('${esc(d.exec_dir)}', this)">目录 <strong>${esc(d.exec_dir.split('/').slice(-2).join('/'))}</strong></span>` : ''}
+      </div>
+      <div class="stats-row">
+        <span>开始于 <span class="stat-val">${fmtTime(d.started_at)}</span></span>
+        <span>命令 <span class="stat-val">${d.commands_count || 0}</span></span>
+        <span>改动文件 <span class="stat-val">${(d.files_changed || []).length}</span></span>
+        ${tokenHtml}
+      </div>
+      <div class="tabs">
+        <div class="tab ${activeTab === 'timeline' ? 'active' : ''}" onclick="switchTab('timeline')">实时轨迹</div>
+        <div class="tab ${activeTab === 'diff' ? 'active' : ''}" onclick="switchTab('diff')">代码变更 (Diff)</div>
+        <div class="tab ${activeTab === 'output' ? 'active' : ''}" onclick="switchTab('output')">最终输出</div>
+      </div>
+    </div>
+    <div class="content" id="contentScroll">${bodyHtml}</div>
+  `;
+  const sc = document.getElementById('contentScroll');
+  if (sc) sc.scrollTop = prevScroll;
+}
+
+function switchTab(tab) {
+  activeTab = tab;
+  if (currentDetail) renderMain(currentDetail);
+}
+
+function selectRun(id, manual) {
+  selectedId = id;
+  if (manual) {
+    window.location.hash = `run=${id}`;
+  }
+  renderSidebar();
+  fetchDetail();
+}
+
+async function fetchDetail() {
+  if (!selectedId) return;
+  try {
+    const res = await fetch(`/api/runs/${encodeURIComponent(selectedId)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const lastEv = (data.events || []).slice(-1)[0] || {};
+    const sig = JSON.stringify([data.status, (data.events || []).length, lastEv.status, (lastEv.output || '').length, data.output?.length, data.diff_patch?.length, data.session_id, activeTab]);
+    const force = !currentDetail || currentDetail.run_id !== data.run_id;
+    currentDetail = data;
+    if (force || sig !== lastHash) {
+      lastHash = sig;
+      renderMain(data);
+    } else {
+      const timerEl = document.querySelector('.timer');
+      if (timerEl) timerEl.textContent = fmtDur(data.elapsed_seconds);
+    }
+  } catch (_) {}
+}
+
+async function poll() {
+  if (document.visibilityState === 'hidden') {
+    setTimeout(poll, 2500);
+    return;
+  }
+  try {
+    const res = await fetch('/api/runs');
+    if (res.ok) {
+      runs = await res.json();
+      const autoFollow = document.getElementById('autoFollow').checked;
+      const hashMatch = window.location.hash.match(/run=([A-Za-z0-9._-]+)/);
+      if (!selectedId && hashMatch && runs.some(r => r.run_id === hashMatch[1])) {
+        selectedId = hashMatch[1];
+      } else if (!selectedId && runs.length) {
+        selectedId = runs[0].run_id;
+      } else if (autoFollow && runs.length && runs[0].status === 'running' && runs[0].run_id !== selectedId) {
+        selectedId = runs[0].run_id;
+      }
+      renderSidebar();
+      await fetchDetail();
+      document.getElementById('connPill').innerHTML = '<span class="live-dot"></span>Live';
+    }
+  } catch (_) {
+    document.getElementById('connPill').textContent = '离线';
+  }
+  const hasRunning = runs.some(r => r.status === 'running');
+  setTimeout(poll, hasRunning ? 1000 : 3500);
+}
+
+poll();
+</script>
+</body>
+</html>
+"""
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, payload: Any, code: int = 200) -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path == "/api/health":
+            self._send_json({"ok": True, "runs_dir": str(get_runs_dir())})
+            return
+        if path == "/api/runs":
+            self._send_json(list_runs())
+            return
+        if path.startswith("/api/runs/"):
+            run_id = path[len("/api/runs/"):]
+            detail = load_run_detail(run_id)
+            if detail is None:
+                self._send_json({"error": "not found"}, code=404)
+            else:
+                self._send_json(detail)
+            return
+        if path in ("/", "/index.html"):
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+
+def health_check(host: str, port: int, timeout: float = 0.5) -> bool:
+    url = f"http://{host}:{port}/api/health"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(url, timeout=timeout) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def ensure_running(host: str, port: int) -> bool:
+    if health_check(host, port):
+        return True
+    log_path = get_data_dir() / "dashboard-server.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(log_path, "ab") as log_f:
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--serve", "--host", host, "--port", str(port)],
+            stdin=subprocess.DEVNULL,
+            stdout=log_f,
+            stderr=log_f,
+            start_new_session=True,
+            close_fds=True,
+        )
+    for _ in range(20):
+        time.sleep(0.1)
+        if health_check(host, port, timeout=0.3):
+            return True
+    return False
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Local live dashboard for antigravity-codex-duo")
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--serve", action="store_true", help="Run HTTP server in foreground")
+    parser.add_argument("--ensure", action="store_true", help="Ensure background server is running")
+    parser.add_argument("--resolve-cwd", default="", help="Resolve rollout cwd for a Codex session ID")
+    args = parser.parse_args()
+
+    if args.resolve_cwd:
+        cwd = resolve_rollout_cwd(args.resolve_cwd)
+        if cwd:
+            print(cwd)
+        return 0
+
+    if args.ensure:
+        ok = ensure_running(args.host, args.port)
+        print(f"http://{args.host}:{args.port}")
+        return 0 if ok else 1
+
+    get_runs_dir()
+    ThreadingHTTPServer.allow_reuse_address = True
+    server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

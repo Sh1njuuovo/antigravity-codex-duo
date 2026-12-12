@@ -64,6 +64,8 @@ description: >-
 
 ### 模式 A：正向执行（写代码 / 重构 / 修 Bug）
 
+使用 `run_command`（建议 `WaitMsBeforeAsync=3000`）启动脚本；脚本会在 0.2 秒内自动拉起本地实时看板（默认 `http://127.0.0.1:8765`）并打印 `DASHBOARD_URL`。若任务转入后台，主控立刻把该链接发给用户以便实时围观，然后等待完成通知（不要轮询）：
+
 ```bash
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode exec \
@@ -72,7 +74,7 @@ description: >-
   --prompt-file /tmp/codex-task.md
 ```
 
-*(需要指定特定模型时追加 `--model <slug>`；不传则自动使用 `~/.codex/config.toml` 当前默认模型。)*
+*(需要指定特定模型时追加 `--model <slug>`；不传则自动使用 `~/.codex/config.toml` 当前默认模型。可通过 `--no-ui` 或 `CODEX_DUO_NO_UI=1` 禁用看板，`CODEX_DUO_PORT` 修改端口，`--mode ui` 手动打开看板。)*
 
 - 大范围高风险重构或脏工作区可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID。
 - **续接 vs 开新窗规则**：
@@ -105,9 +107,9 @@ description: >-
 
 ## 第三步：独立小窗口翻译（严禁直接读原始长输出）
 
-`run_codex.sh` 结束后，只会向主对话打印 6 行元信息（`STATUS`、`MODE/MODEL/EFFORT`、`EXEC_DIR`、`SESSION_ID`、`OUTPUT_FILE`、`LOG_FILE`）。
+`run_codex.sh` 结束后，只会向主对话打印精简元信息（`RUN_ID`、`DASHBOARD_URL`、`STATUS`、`MODE/MODEL/EFFORT`、`EXEC_DIR`、`SESSION_ID`、`OUTPUT_FILE`、`LOG_FILE`）。
 
-**失败兜底规则**：若 `STATUS=failed`（或开启 `--worktree` 但 `EXEC_DIR=UNKNOWN`），让独立小窗口只读取 `<LOG_FILE>` 末尾报错并汇报失败原因，**严禁在未完成时输出“未发现实质问题”或“通过”**。
+**失败兜底规则**：若 `STATUS=failed`（或开启 `--worktree` 但 `EXEC_DIR=UNKNOWN`），让独立小窗口读取 `<LOG_FILE>` 及同目录下的 `stderr.log` 末尾报错并汇报失败原因，**严禁在未完成时输出“未发现实质问题”或“通过”**。
 
 **严禁在主对话直接 `cat` 整份 `OUTPUT_FILE` 或 `LOG_FILE`**，以免 Codex 的官僚黑话污染主对话上下文。
 

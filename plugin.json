@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "antigravity-codex-duo",
   "displayName": "Antigravity Codex Duo",
-  "version": "0.2.0",
-  "description": "Lightweight, zero-MCP Antigravity plugin pairing your Antigravity lead agent (Gemini, Claude, etc.) with OpenAI Codex CLI in a bidirectional, context-isolated workflow.",
+  "version": "0.3.0",
+  "description": "Lightweight, zero-MCP Antigravity plugin pairing your Antigravity lead agent (Gemini, Claude, etc.) with OpenAI Codex CLI — featuring a zero-dependency local live dashboard, bidirectional delegation, and isolated output translation.",
   "author": {
     "name": "Sh1njuuovo"
   },

@@ -63,6 +63,9 @@ flowchart LR
    * 同一任务内返工优先按 `--session <SESSION_ID>` 续接；跨大阶段切换或隔夜且上阶段已验收时，由主控基于 `git diff` 写精简交接单直接开新 `exec` 窗口，避免冷缓存重算旧历史。
 4. **不写死模型：自由选型与动态任务定向**
    * `run_codex.sh` 默认继承本机 `~/.codex/config.toml` 配置（如 `gpt-6.3-astra`、`gpt-6.2-sol` 或未来新模型），不强制降级。用户随时可主动点名模型和推理强度，也可交由主控按下方 L0–L3 任务分级自动推荐。
+5. **本地实时可视化看板（打破黑盒、零 Token 消耗）**
+   * 基于官方公开的 `codex exec --json` 事件流与纯 Python 3 标准库实现（`dashboard.py`，仅绑定 `127.0.0.1:8765`）。
+   * 每次派单自动拉起并返回可点击的 `DASHBOARD_URL`，在极简浅色工作台里实时展示任务书、正在执行的命令与退出码、文件改动、Token/缓存命中率以及实时 `git diff`——全程不往主对话灌入一行原始日志。
 
 ---
 
@@ -173,13 +176,15 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 ```
 
 主要参数与环境变量说明：
-* `--mode`：执行模式，支持 `setup`（零 Token 环境自检）、`exec`（默认）、`review`（只读核查）与 `resume`（续接历史会话）。
+* `--mode`：执行模式，支持 `setup`（零 Token 环境自检）、`ui`（启动/查看本地实时看板）、`exec`（默认）、`review`（只读核查）与 `resume`（续接历史会话）。
 * `--session`：配合 `--mode resume` 使用的会话 ID（由上一次执行的 `SESSION_ID` 返回；省略时回退为 `--last`）。
 * `--model`：可选，指定 Codex 模型名称（默认读取环境变量 `CODEX_MODEL`；均未设置时自动继承 `~/.codex/config.toml` 默认模型）。
 * `--effort`：可选，推理档位（`low`、`medium`、`high`、`xhigh`、`max`、`ultra`；默认读取 `CODEX_EFFORT`；均未设置时继承 `~/.codex/config.toml`）。
 * `--cd`：目标工作区目录。
 * `--worktree`：在独立托管的 Git worktree 中执行 `exec`（实际目录将通过 `EXEC_DIR` 返回）。
 * `--out`：自定义 Codex 最终回复的输出文件路径。
+* `--no-ui` / `CODEX_DUO_NO_UI=1`：禁用自动拉起本地实时看板。
+* `CODEX_DUO_PORT`：本地看板端口（默认 `8765`，仅监听 `127.0.0.1`）。
 * `CODEX_BIN`：可选，指定非默认 `PATH` 中的 `codex` 可执行文件路径。
 
 ---
@@ -199,7 +204,8 @@ antigravity-codex-duo/
     └── antigravity-codex-duo/
         ├── SKILL.md                               # 按需加载的完整协作手册
         └── scripts/
-            └── run_codex.sh                       # setup/exec/review/resume 轻量封装脚本
+            ├── run_codex.sh                       # setup/ui/exec/review/resume 轻量封装脚本
+            └── dashboard.py                       # 零依赖本地实时浅色看板（127.0.0.1）
 ```
 
 ---

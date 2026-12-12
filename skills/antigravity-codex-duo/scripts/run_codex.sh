@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DASHBOARD_PY="${SCRIPT_DIR}/dashboard.py"
 CODEX_BIN="${CODEX_BIN:-codex}"
+DASHBOARD_PORT="${CODEX_DUO_PORT:-8765}"
+DATA_DIR="${CODEX_DUO_DATA_DIR:-$HOME/.cache/antigravity-codex-duo}"
+NO_UI="${CODEX_DUO_NO_UI:-0}"
+
 MODE="exec"
 MODEL="${CODEX_MODEL:-}"
 EFFORT="${CODEX_EFFORT:-}"
@@ -21,12 +27,35 @@ while [[ $# -gt 0 ]]; do
     --out) OUT_FILE="$2"; shift 2 ;;
     --session) SESSION_ID="$2"; shift 2 ;;
     --worktree) USE_WORKTREE="true"; shift 1 ;;
+    --no-ui) NO_UI="1"; shift 1 ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
       ;;
   esac
 done
+
+CONFIG_FILE="${CODEX_HOME:-$HOME/.codex}/config.toml"
+CFG_MODEL=""
+CFG_EFFORT=""
+if [[ -f "$CONFIG_FILE" ]]; then
+  CFG_MODEL="$(awk -F'"' '/^[[:space:]]*model[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
+  CFG_EFFORT="$(awk -F'"' '/^[[:space:]]*model_reasoning_effort[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
+fi
+EFFECTIVE_MODEL="${MODEL:-${CFG_MODEL:-<codex-default>}}"
+EFFECTIVE_EFFORT="${EFFORT:-${CFG_EFFORT:-<codex-default>}}"
+
+if [[ "$MODE" == "ui" ]]; then
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "STATUS=failed"
+    echo "ERROR=python3 is required for local dashboard"
+    exit 1
+  fi
+  URL="$(python3 "$DASHBOARD_PY" --ensure --port "$DASHBOARD_PORT")"
+  echo "STATUS=ok"
+  echo "DASHBOARD_URL=${URL}"
+  exit 0
+fi
 
 if [[ "$MODE" == "setup" ]]; then
   RESOLVED_BIN="$(command -v "$CODEX_BIN" || true)"
@@ -42,17 +71,11 @@ if [[ "$MODE" == "setup" ]]; then
     exit 1
   fi
   VERSION="$(printf '%s\n' "$VERSION_OUT" | tail -n 1)"
-  CONFIG_FILE="${CODEX_HOME:-$HOME/.codex}/config.toml"
-  CFG_MODEL=""
-  CFG_EFFORT=""
-  if [[ -f "$CONFIG_FILE" ]]; then
-    CFG_MODEL="$(awk -F'"' '/^[[:space:]]*model[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
-    CFG_EFFORT="$(awk -F'"' '/^[[:space:]]*model_reasoning_effort[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
-  fi
   echo "STATUS=ok"
   echo "CODEX_BIN=${RESOLVED_BIN}"
   echo "CODEX_VERSION=${VERSION}"
-  echo "ACTIVE_MODEL=${MODEL:-${CFG_MODEL:-<codex-default>}} ACTIVE_EFFORT=${EFFORT:-${CFG_EFFORT:-<codex-default>}}"
+  echo "ACTIVE_MODEL=${EFFECTIVE_MODEL} ACTIVE_EFFORT=${EFFECTIVE_EFFORT}"
+  echo "DASHBOARD_PORT=${DASHBOARD_PORT}"
   exit 0
 fi
 
@@ -61,10 +84,15 @@ if [[ -z "$PROMPT_FILE" || ! -f "$PROMPT_FILE" ]]; then
   exit 2
 fi
 
-TS="$(date +%Y%m%d-%H%M%S)-$$"
-OUT_FILE="${OUT_FILE:-/tmp/codex-out-${TS}.txt}"
-LOG_FILE="/tmp/codex-log-${TS}.txt"
-COMBINED_PROMPT="/tmp/codex-prompt-${TS}.txt"
+RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+RUN_DIR="${DATA_DIR}/runs/${RUN_ID}"
+mkdir -p "$RUN_DIR"
+cp "$PROMPT_FILE" "${RUN_DIR}/prompt.md"
+
+OUT_FILE="${OUT_FILE:-${RUN_DIR}/output.txt}"
+LOG_FILE="${RUN_DIR}/events.jsonl"
+STDERR_FILE="${RUN_DIR}/stderr.log"
+COMBINED_PROMPT="${RUN_DIR}/combined-prompt.tmp"
 trap 'rm -f "$COMBINED_PROMPT"' EXIT
 
 if [[ "$MODE" == "review" ]]; then
@@ -92,6 +120,51 @@ fi
 
 cat "$PROMPT_FILE" >> "$COMBINED_PROMPT"
 
+STARTED_AT="$(date +%s)"
+write_meta() {
+  local st="$1"
+  local rc="$2"
+  local fin="$3"
+  local edir="$4"
+  local sid="$5"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" <<'PY'
+import json, sys
+path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid = sys.argv[1:]
+data = {
+    "status": st,
+    "exit_code": int(rc) if rc != "" else None,
+    "started_at": int(started),
+    "finished_at": int(fin) if fin != "" else None,
+    "mode": mode,
+    "model": model,
+    "effort": effort,
+    "workdir": workdir,
+    "exec_dir": edir,
+    "use_worktree": (wt == "true"),
+    "session_id": sid,
+    "pid": int(pid),
+}
+with open(path, "w", encoding="utf-8") as f:
+    json.dump(data, f, ensure_ascii=False, indent=2)
+PY
+  fi
+}
+
+write_meta "running" "" "" "" "$SESSION_ID"
+
+DASHBOARD_URL=""
+if [[ "$NO_UI" != "1" ]] && command -v python3 >/dev/null 2>&1 && [[ -f "$DASHBOARD_PY" ]]; then
+  if BASE_URL="$(python3 "$DASHBOARD_PY" --ensure --port "$DASHBOARD_PORT" 2>/dev/null)"; then
+    DASHBOARD_URL="${BASE_URL}/#run=${RUN_ID}"
+  fi
+fi
+
+echo "RUN_ID=${RUN_ID}"
+if [[ -n "$DASHBOARD_URL" ]]; then
+  echo "DASHBOARD_URL=${DASHBOARD_URL}"
+fi
+
 MODEL_ARGS=()
 if [[ -n "$MODEL" ]]; then
   MODEL_ARGS+=(-m "$MODEL")
@@ -107,20 +180,20 @@ case "$MODE" in
     if [[ ${#MODEL_ARGS[@]} -gt 0 ]]; then
       CMD+=("${MODEL_ARGS[@]}")
     fi
-    CMD+=(--color never -o "$OUT_FILE")
+    CMD+=(--json -o "$OUT_FILE")
     if [[ "$USE_WORKTREE" == "true" ]]; then
       CMD+=(--worktree)
     fi
     CMD+=(-)
-    "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1 || EXIT_CODE=$?
+    "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2> "$STDERR_FILE" || EXIT_CODE=$?
     ;;
   review)
     CMD=("$CODEX_BIN" exec --skip-git-repo-check -C "$WORKDIR" -s read-only)
     if [[ ${#MODEL_ARGS[@]} -gt 0 ]]; then
       CMD+=("${MODEL_ARGS[@]}")
     fi
-    CMD+=(--color never -o "$OUT_FILE" -)
-    "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1 || EXIT_CODE=$?
+    CMD+=(--json -o "$OUT_FILE" -)
+    "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2> "$STDERR_FILE" || EXIT_CODE=$?
     ;;
   resume)
     (
@@ -129,47 +202,73 @@ case "$MODE" in
       if [[ ${#MODEL_ARGS[@]} -gt 0 ]]; then
         CMD+=("${MODEL_ARGS[@]}")
       fi
-      CMD+=(-o "$OUT_FILE")
+      CMD+=(--json -o "$OUT_FILE")
       if [[ -n "$SESSION_ID" ]]; then
         CMD+=("$SESSION_ID")
       else
         CMD+=(--last)
       fi
       CMD+=(-)
-      "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2>&1
+      "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2> "$STDERR_FILE"
     ) || EXIT_CODE=$?
     ;;
   *)
-    echo "ERROR: unsupported --mode '$MODE' (use setup, exec, review, or resume)" >&2
+    echo "ERROR: unsupported --mode '$MODE' (use setup, ui, exec, review, or resume)" >&2
     exit 2
     ;;
 esac
 
-ACTUAL_DIR="$(awk -F': ' '/^workdir: /{print $2; exit}' "$LOG_FILE" || true)"
-ACTUAL_SESSION="$(awk -F': ' '/^session id: /{print $2; exit}' "$LOG_FILE" || true)"
-ACTUAL_MODEL="$(awk -F': ' '/^model: /{print $2; exit}' "$LOG_FILE" || true)"
-ACTUAL_EFFORT="$(awk -F': ' '/^reasoning effort: /{print $2; exit}' "$LOG_FILE" || true)"
+ACTUAL_SESSION=""
+if command -v python3 >/dev/null 2>&1 && [[ -f "$LOG_FILE" ]]; then
+  ACTUAL_SESSION="$(python3 - "$LOG_FILE" <<'PY' || true
+import json, sys
+with open(sys.argv[1], encoding="utf-8", errors="replace") as f:
+    for line in f:
+        line = line.strip()
+        if not line: continue
+        try:
+            obj = json.loads(line)
+        except Exception:
+            continue
+        if obj.get("type") == "thread.started" and obj.get("thread_id"):
+            print(obj["thread_id"])
+            break
+PY
+)"
+fi
+ACTUAL_SESSION="${ACTUAL_SESSION:-$SESSION_ID}"
 
-if [[ -z "$ACTUAL_DIR" ]]; then
-  if [[ "$USE_WORKTREE" == "true" ]]; then
+ACTUAL_DIR=""
+if [[ "$USE_WORKTREE" == "true" ]]; then
+  if [[ -n "$ACTUAL_SESSION" ]] && command -v python3 >/dev/null 2>&1; then
+    ACTUAL_DIR="$(python3 "$DASHBOARD_PY" --resolve-cwd "$ACTUAL_SESSION" 2>/dev/null || true)"
+  fi
+  if [[ -z "$ACTUAL_DIR" ]]; then
     ACTUAL_DIR="UNKNOWN"
     if [[ "$EXIT_CODE" -eq 0 ]]; then
       EXIT_CODE=1
     fi
-  else
-    ACTUAL_DIR="$WORKDIR"
+  fi
+else
+  ACTUAL_DIR="$WORKDIR"
+fi
+
+if [[ "$MODE" != "review" && "$ACTUAL_DIR" != "UNKNOWN" && -d "$ACTUAL_DIR" ]]; then
+  if git -C "$ACTUAL_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    git -C "$ACTUAL_DIR" diff --stat HEAD > "${RUN_DIR}/diff.stat" 2>/dev/null || true
+    git -C "$ACTUAL_DIR" diff HEAD > "${RUN_DIR}/diff.patch" 2>/dev/null || true
   fi
 fi
-ACTUAL_SESSION="${ACTUAL_SESSION:-$SESSION_ID}"
-ACTUAL_MODEL="${ACTUAL_MODEL:-${MODEL:-<codex-default>}}"
-ACTUAL_EFFORT="${ACTUAL_EFFORT:-${EFFORT:-<codex-default>}}"
 
+FINISHED_AT="$(date +%s)"
 if [[ "$EXIT_CODE" -eq 0 ]]; then
+  write_meta "ok" "$EXIT_CODE" "$FINISHED_AT" "$ACTUAL_DIR" "$ACTUAL_SESSION"
   echo "STATUS=ok"
 else
+  write_meta "failed" "$EXIT_CODE" "$FINISHED_AT" "$ACTUAL_DIR" "$ACTUAL_SESSION"
   echo "STATUS=failed (exit_code=${EXIT_CODE})"
 fi
-echo "MODE=${MODE} MODEL=${ACTUAL_MODEL} EFFORT=${ACTUAL_EFFORT}"
+echo "MODE=${MODE} MODEL=${EFFECTIVE_MODEL} EFFORT=${EFFECTIVE_EFFORT}"
 echo "EXEC_DIR=${ACTUAL_DIR}"
 echo "SESSION_ID=${ACTUAL_SESSION}"
 echo "OUTPUT_FILE=${OUT_FILE}"
