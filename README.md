@@ -54,15 +54,15 @@ flowchart LR
 1. **Bidirectional Collaboration & Clear Ownership**
    * **Gemini Owns Human-Facing & Visual Work**: Architecture, frontend UI/styling (aligned visually with the user first), high-res screenshot inspection, documentation, and 1–2 file edits stay with Gemini.
    * **Forward Execution (`exec` / `resume`)**: Gemini dispatches a bounded task specification (goals, external contracts, non-goals, and acceptance command—without micromanaging internal pseudocode, plus a 2-strike stop rule on ambiguity). Codex implements changes in a `workspace-write` sandbox (`--approve-for-me`, optional `--worktree` isolation).
-   * **Reverse Hallucination Audit (`review`)**: After Gemini drafts a critical design or edits core logic, Codex runs in a `read-only` sandbox to verify API existence, type consistency, and edge-case correctness against the actual codebase.
+   * **Reverse Hallucination Audit (`review` — Falsification-First & Convergent)**: After the lead agent drafts a critical design or edits core logic, Codex runs in a `read-only` sandbox instructed to actively construct counterexamples and surface API hallucinations or boundary bugs. Follow-up re-checks (`recheck`) strictly verify closed findings and direct regressions to prevent endless unrelated nitpicking.
 2. **Context Isolation (Preventing Tone Contagion)**
-   * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only compact metadata (`STATUS`, `EXEC_DIR`, `SESSION_ID`, `OUTPUT_FILE`, `LOG_FILE`) to the primary conversation.
+   * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only compact metadata (`STATUS`, `MODE/MODEL/EFFORT`, `EXEC_DIR`, `SESSION_ID`, `OUTPUT_FILE`, `LOG_FILE`) to the primary conversation.
    * A dedicated lightweight subagent (`flash`) reads the raw output alongside `git status --short` and `git diff HEAD` (plus newly created files) inside `EXEC_DIR`, cross-checks verification output in `LOG_FILE`, and returns a concise factual brief plus a bloat alert if unnecessary defensive clutter was introduced.
 3. **Diff-First Quality Gate & Session Hygiene**
-   * Gemini inspects key modified files and flagged diff sections directly before reporting back, removing unrequested defensive branches or ceremonial validation scripts (or rejecting them via `--mode resume --session <SESSION_ID>`).
-   * Follow-up fixes within the same task use `--mode resume --session <SESSION_ID>`; across major phase transitions or overnight breaks after a verified stage, Gemini writes a compact handoff and starts a fresh `--mode exec` session to avoid cold-cache context bloat.
-4. **User-Controlled Reasoning Effort**
-   * Task complexity maps explicitly to Codex reasoning effort (`medium`, `high`, `xhigh`). When no tier has been specified in the active session, Gemini confirms the target tier with the user before dispatching work.
+   * The lead agent inspects key modified files and flagged diff sections directly before reporting back, removing unrequested defensive branches or ceremonial validation scripts (or rejecting them via `--mode resume --session <SESSION_ID>`), and re-runs verification if it edits code directly.
+   * Follow-up fixes within the same task use `--mode resume --session <SESSION_ID>`; across major phase transitions or overnight breaks after a verified stage, the lead agent writes a compact handoff and starts a fresh `--mode exec` session to avoid cold-cache context bloat.
+4. **Model-Agnostic Dynamic Routing (Zero Hardcoded Models)**
+   * `run_codex.sh` never hardcodes a model version: omitting `--model` / `--effort` automatically inherits your active `~/.codex/config.toml` defaults (e.g., `gpt-6.3-astra`, `gpt-6.2-sol`, or any future release). Users can override explicitly per turn, or let the lead agent recommend a tier using the L0–L3 routing matrix below.
 
 ---
 
@@ -79,14 +79,16 @@ While exact behavior depends on the host and MCP wrapper implementation, this pl
 
 ---
 
-## Task Routing & Effort Matrix
+## Task Routing & Model/Effort Matrix
 
-| Task Type | Primary Model | Suggested Codex Effort | Workflow Mode |
-| :--- | :--- | :--- | :--- |
-| Literature reading, architecture design, frontend UI & visual review, docs, 1–2 file edits | **Gemini Neon** | N/A (handled directly) | Direct |
-| Multi-file feature implementation, moderate bug fixes | **Codex CLI** (led by Gemini) | `medium` / `high` | `--mode exec` |
-| Large-scale refactoring, complex algorithms, deep debugging | **Codex CLI** (led by Gemini) | `xhigh` | `--mode exec` (`--worktree`) |
-| Fact-checking Gemini's plans or critical code for hallucinations | **Codex CLI** (read-only) | `high` / `xhigh` | `--mode review` |
+Users can always pick any Codex model and effort explicitly. When unspecified, the lead agent routes dynamically across four tiers without hardcoding model versions:
+
+| Tier | Typical Scenarios | Recommended Model Role | Reasoning Effort | Workflow Mode |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0: Lead Direct** | Literature reading, architecture design, frontend UI & visual review, docs, 1–2 file edits | **Lead Agent directly** (no Codex call) | — | Direct |
+| **L1: Light Exec / Recheck** | Scoped bug fixes, unit tests, small modules, follow-up `recheck` audits | Fast coding model (e.g., `sol` tier) or `config.toml` default | `low` / `medium` | `--mode exec` / `review` |
+| **L2: Standard Build / Audit** | Multi-file feature development, standard refactoring, first-pass hallucination audit | Active primary model in `config.toml` (e.g., `gpt-6.3-astra` / `gpt-6.2-sol`) | `medium` / `high` | `--mode exec` / `review` |
+| **L3: Heavy / Deep Debugging** | Large multi-module refactors, complex algorithms/concurrency bugs, high-risk design falsification | Latest flagship model (e.g., `gpt-6.3-astra`) | `high` / `xhigh` (or `max` if confirmed) | `--mode exec` (`--worktree`) / `review` |
 
 ---
 
@@ -111,6 +113,16 @@ All walkthroughs below were executed on `codex-cli 0.163.0` (`gpt-6.1-sol`, `eff
 * [OpenAI Codex CLI](https://github.com/openai/codex) installed and authenticated (verified on `codex-cli 0.163.0` across `setup`, `exec`, `review`, and `resume`).
 
 ### Installation
+
+#### Option 1: One-Sentence Prompt Install (Recommended)
+
+Send the following prompt directly to **Antigravity** (App, IDE, or `agy` CLI):
+
+```text
+Clone https://github.com/Sh1njuuovo/antigravity-codex-duo.git to ~/.gemini/config/plugins/antigravity-codex-duo, run chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh, and execute it with --mode setup to verify my local Codex CLI and active default model.
+```
+
+#### Option 2: Manual CLI Install
 
 1. Clone this repository into your global Antigravity plugins directory (or clone elsewhere and symlink via `ln -s` so `git pull` updates in place):
 
@@ -155,7 +167,6 @@ Once installed, start any Antigravity conversation and describe your task natura
 ```bash
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode exec \
-  --model "${CODEX_MODEL:-gpt-6.1-sol}" \
   --effort high \
   --cd /path/to/repo \
   --prompt-file /tmp/task.md
@@ -164,8 +175,8 @@ Once installed, start any Antigravity conversation and describe your task natura
 Supported flags & environment variables:
 * `--mode`: `setup` (zero-token environment check), `exec` (default), `review` (read-only), or `resume` (continues a previous session).
 * `--session`: Target Codex session ID for `--mode resume` (returned as `SESSION_ID` by the previous run; falls back to `--last` if omitted).
-* `--model`: Target Codex model (defaults to `$CODEX_MODEL` or `gpt-6.1-sol`).
-* `--effort`: Reasoning effort (`low`, `medium`, `high`, `xhigh`).
+* `--model`: Optional Codex model slug override (defaults to `$CODEX_MODEL`, or inherits `~/.codex/config.toml` when unset).
+* `--effort`: Optional reasoning effort override (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`; defaults to `$CODEX_EFFORT`, or inherits `~/.codex/config.toml` when unset).
 * `--cd`: Target workspace directory.
 * `--worktree`: Run `exec` inside an isolated managed Git worktree (the actual path is returned as `EXEC_DIR`).
 * `--out`: Optional output file path for Codex's final message.

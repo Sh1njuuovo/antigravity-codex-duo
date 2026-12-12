@@ -54,15 +54,15 @@ flowchart LR
 1. **双向互补与明确分工**
    * **面向人与视觉的工作归 Gemini**：需求对齐、架构设计、前端页面/UI 视觉（先对齐风格再实现）、高清截图审查、文档撰写及 1–2 个文件的轻量改动由 Gemini 直接完成。
    * **正向执行（`exec` / `resume`）**：Gemini 只定目标、外部契约、允许范围与验收命令（不写伪代码微操 Codex，并内置连续失败 2 次即停下来回报的止损线）；Codex 在 `workspace-write` 沙箱（`--approve-for-me`，可选 `--worktree` 隔离）中落地。
-   * **反向幻觉审阅（`review`）**：当 Gemini 输出关键技术方案或直接修改核心逻辑后，调用只读模式的 Codex（`-s read-only`）对照真实代码库核查 API 存在性、类型一致性与逻辑边界。
+   * **反向幻觉审阅（`review` — 证伪优先 + 复查收敛）**：当主控 Agent 输出关键技术方案或直接修改核心逻辑后，调用只读模式的 Codex（`-s read-only`），要求其主动构造反例核查 API 幻觉与逻辑边界；针对已修复问题的二轮复查（`recheck`）严格收敛范围，只核对原问题关闭与直接回归，避免无限新开无关次要意见。
 2. **输出隔离与防污染**
-   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 6 行结构化元信息（包含实际执行目录 `EXEC_DIR` 与会话标识 `SESSION_ID`）。
+   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 6 行结构化元信息（包含实际生效的模型/档位、`EXEC_DIR` 与 `SESSION_ID`）。
    * 随后由独立的轻量级 Subagent（`flash`）在 `EXEC_DIR` 中核对 `git status --short`、`git diff HEAD` 及新增文件内容，并结合 `LOG_FILE` 中的命令输出验证结果，剔除冗长表述与无关工程建议，向主窗口回传纯事实摘要及“多余防御代码预警”。
 3. **基于 `git diff` 的质检门控与会话换窗**
-   * 主模型不直接采信执行器的自述报告，而是亲自核对关键改动文件与被标出的 diff 片段；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理或通过 `--mode resume --session <SESSION_ID>` 打回精简。
-   * 同一任务内返工优先按 `--session <SESSION_ID>` 续接；跨大阶段切换或隔夜且上阶段已验收时，由 Gemini 基于 `git diff` 写精简交接单直接开新 `exec` 窗口，避免冷缓存重算旧历史。
-4. **用户可控的推理档位**
-   * 根据任务复杂度灵活指定 Codex 推理强度（`medium` / `high` / `xhigh`）。在当前会话尚未指定档位时，主模型先向用户确认，确认后在会话内沿用。
+   * 主模型不直接采信执行器的自述报告，而是亲自核对关键改动文件与被标出的 diff 片段；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理（改完代码后必重跑原验证命令）或通过 `--mode resume --session <SESSION_ID>` 打回精简。
+   * 同一任务内返工优先按 `--session <SESSION_ID>` 续接；跨大阶段切换或隔夜且上阶段已验收时，由主控基于 `git diff` 写精简交接单直接开新 `exec` 窗口，避免冷缓存重算旧历史。
+4. **不写死模型：自由选型与动态任务定向**
+   * `run_codex.sh` 默认继承本机 `~/.codex/config.toml` 配置（如 `gpt-6.3-astra`、`gpt-6.2-sol` 或未来新模型），不强制降级。用户随时可主动点名模型和推理强度，也可交由主控按下方 L0–L3 任务分级自动推荐。
 
 ---
 
@@ -79,14 +79,16 @@ flowchart LR
 
 ---
 
-## 任务路由与推理档位建议
+## 任务路由与模型/档位自动定向
 
-| 任务场景 | 主力模型 | 建议 Codex 档位 | 执行模式 |
-| :--- | :--- | :--- | :--- |
-| 论文阅读、架构设计、前端页面与审图、文档撰写、1–2 个文件的轻量改动 | **Gemini Neon** | 无需调用 | 直接完成 |
-| 多文件功能开发、常规 Bug 定位与修复 | **Codex CLI**（Gemini 统筹） | `medium` / `high` | `--mode exec` |
-| 大型项目推进、核心算法实现、大范围重构、复杂排错 | **Codex CLI**（Gemini 统筹） | `xhigh` | `--mode exec`（可选 `--worktree`） |
-| 核查 Gemini 方案或核心代码是否存在幻觉与边界漏洞 | **Codex CLI**（只读模式） | `high` / `xhigh` | `--mode review` |
+用户随时可在对话中直接指定任意模型和推理强度；未指定时，主控按以下 4 级任务复杂度自动定向推荐（不写死具体版本号，动态匹配本机最新配置）：
+
+| 任务分级 | 典型场景 | 推荐模型角色 | 推荐推理强度 | 执行模式 |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0：主控直办** | 论文阅读、架构设计、前端页面与审图、文档撰写、1–2 个文件轻量改动 | **Antigravity 主控直接完成**（不调 Codex） | — | 直接完成 |
+| **L1：轻量执行 / 复查收敛** | 局部修 Bug、补单测、边界清晰的小模块、二轮 `recheck` 复查 | 速度型模型（如 `sol` 系列）或 `config.toml` 默认模型 | `low` / `medium` | `--mode exec` / `review` |
+| **L2：标准开发 / 首轮审阅** | 多文件功能开发、常规重构、首轮只读幻觉审阅 | `config.toml` 当前主力模型（如 `gpt-6.3-astra` / `gpt-6.2-sol`） | `medium` / `high` | `--mode exec` / `review` |
+| **L3：高难攻坚 / 大型重构** | 大型多模块重构、复杂算法与并发排错、高风险设计证伪审阅 | 本机最新旗舰模型（如 `gpt-6.3-astra`） | `high` / `xhigh`（极难且确认后可用 `max`） | `--mode exec`（`--worktree`）/ `review` |
 
 ---
 
@@ -111,6 +113,16 @@ flowchart LR
 * 本机已安装并完成登录的 [OpenAI Codex CLI](https://github.com/openai/codex)（已在 `codex-cli 0.163.0` 上实测通过 `setup`、`exec`、`review` 与 `resume` 模式）。
 
 ### 安装步骤
+
+#### 方式一：一句话 Prompt 自动安装（推荐）
+
+直接把下面这句话发给 **Antigravity**（App、IDE 或 `agy` CLI），即可全自动完成拉取、赋权并验证本机环境与当前默认模型：
+
+```text
+请帮我把 https://github.com/Sh1njuuovo/antigravity-codex-duo.git 克隆到 ~/.gemini/config/plugins/antigravity-codex-duo，执行 chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh，然后运行一次 --mode setup 检查本机 Codex CLI 和当前默认模型配置。
+```
+
+#### 方式二：命令行手动安装
 
 1. 将本仓库克隆至 Antigravity 全局插件目录并赋予脚本执行权限（也可用 `ln -s` 软链接，方便后续 `git pull` 原地更新）：
 
@@ -155,7 +167,6 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 ```bash
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode exec \
-  --model "${CODEX_MODEL:-gpt-6.1-sol}" \
   --effort high \
   --cd /path/to/repo \
   --prompt-file /tmp/task.md
@@ -164,8 +175,8 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 主要参数与环境变量说明：
 * `--mode`：执行模式，支持 `setup`（零 Token 环境自检）、`exec`（默认）、`review`（只读核查）与 `resume`（续接历史会话）。
 * `--session`：配合 `--mode resume` 使用的会话 ID（由上一次执行的 `SESSION_ID` 返回；省略时回退为 `--last`）。
-* `--model`：指定 Codex 模型，默认读取环境变量 `CODEX_MODEL`，未设置时默认 `gpt-6.1-sol`。
-* `--effort`：推理档位，支持 `low`、`medium`、`high`、`xhigh`。
+* `--model`：可选，指定 Codex 模型名称（默认读取环境变量 `CODEX_MODEL`；均未设置时自动继承 `~/.codex/config.toml` 默认模型）。
+* `--effort`：可选，推理档位（`low`、`medium`、`high`、`xhigh`、`max`、`ultra`；默认读取 `CODEX_EFFORT`；均未设置时继承 `~/.codex/config.toml`）。
 * `--cd`：目标工作区目录。
 * `--worktree`：在独立托管的 Git worktree 中执行 `exec`（实际目录将通过 `EXEC_DIR` 返回）。
 * `--out`：自定义 Codex 最终回复的输出文件路径。

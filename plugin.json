@@ -1,9 +1,26 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "antigravity-codex-duo",
+  "displayName": "Antigravity Codex Duo",
+  "version": "0.2.0",
   "description": "Lightweight, zero-MCP Antigravity plugin pairing your Antigravity lead agent (Gemini, Claude, etc.) with OpenAI Codex CLI in a bidirectional, context-isolated workflow.",
+  "author": {
+    "name": "Sh1njuuovo"
+  },
+  "homepage": "https://github.com/Sh1njuuovo/antigravity-codex-duo#readme",
+  "repository": "https://github.com/Sh1njuuovo/antigravity-codex-duo",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "codex-cli",
+    "multi-agent",
+    "code-review",
+    "workflow",
+    "agent-skills"
+  ],
   "suggestedPrompts": [
-    "用 Codex (medium) 帮我实现这个模块",
-    "用 Codex (xhigh) 审查一下刚才的方案有没有幻觉或逻辑漏洞",
-    "把当前改动交给 Codex 重构，然后你帮我审 diff"
+    "运行 antigravity-codex-duo 环境自检，查看当前默认 Codex 模型与配置",
+    "先对齐方案，再按任务复杂度选择合适 Codex 模型与档位帮我实现这个模块",
+    "用 Codex 只读审阅刚才的方案，重点证伪边界漏洞与 API 幻觉"
   ]
 }

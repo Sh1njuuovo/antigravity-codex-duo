@@ -2,10 +2,11 @@
 name: antigravity-codex-duo
 description: >-
   Orchestrate the local Codex CLI from the Antigravity lead agent for heavy
-  multi-file coding, refactoring, hard debugging, or read-only hallucination audits
-  of plans and code. Use whenever delegating implementation to Codex, resuming a
-  Codex session, checking local Codex setup, or running a read-only fact-check/review
-  while keeping Codex's raw output isolated from the main chat.
+  multi-file coding, refactoring, hard debugging, or read-only falsification-first
+  hallucination audits of plans and code. Use whenever delegating implementation
+  to Codex, resuming a Codex session, checking local Codex setup, or running a
+  read-only fact-check/review while keeping Codex's raw output isolated from the
+  main chat.
 ---
 
 # Antigravity Codex Duo Playbook
@@ -17,22 +18,27 @@ description: >-
 
 ## 环境自检（零 Token）
 
-首次使用或怀疑本机 Codex CLI 不可用时，先运行一次快速自检：
+首次使用、换了新模型或怀疑本机 Codex CLI 不可用时，先运行一次快速自检：
 
 ```bash
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh --mode setup
 ```
 
-- 默认模型定义在 `run_codex.sh` 中，可通过环境变量 `CODEX_MODEL` 覆盖，通过 `CODEX_BIN` 指定非默认 `codex` 路径。
+- **不写死任何模型**：不传 `--model` / `--effort` 时，脚本自动继承本机 `~/.codex/config.toml` 的默认模型与推理强度（也可通过环境变量 `CODEX_MODEL` / `CODEX_EFFORT` 或命令行参数覆盖，通过 `CODEX_BIN` 指定非默认 `codex` 路径）。
 - **权限说明**：`codex` 需要访问网络和 `~/.codex` 配置；若运行脚本被沙箱拦截，向用户说明原因，由用户在权限设置中决定是否放行该脚本，不要擅自绕过安全限制。
 
-## 第一步：确认模型与推理档位
+## 第一步：模型与推理强度定向路由
 
-如果当前对话里用户尚未指定 Codex 档位，先用一句话向用户确认：
-- 模型：沿用脚本默认模型（或用户指定的 `CODEX_MODEL` / `--model`）
-- 推理档位：小型/常规任务建议 `medium` 或 `high`，大型/高难任务建议 `xhigh`
+**用户优先**：只要用户主动指定了模型或推理强度（例如“用 `gpt-6.3-astra` `xhigh`”或“用默认模型 `medium`”），直接按用户要求执行，并在本对话内沿用。
 
-用户确认后，本对话内直接沿用，不再重复询问。
+**自动定向推荐（用户未指定时）**：按任务复杂度分级匹配本机当前可用模型（可参考 `--mode setup` 输出或 `~/.codex/config.toml`）：
+
+| 任务分级 | 典型场景 | 推荐模型角色 | 推荐推理强度 | 是否需先确认 |
+| :--- | :--- | :--- | :--- | :--- |
+| **L0：主控直办** | 读论文、方案/架构讨论、前端 UI 与视觉审图、文档、1–2 文件简单改动 | **不调 Codex**（主控直接完成） | — | — |
+| **L1：轻量执行 / 复查收敛** | 局部修 Bug、补单测、边界清晰的小模块、二轮 `recheck` 复查 | 速度型模型（如 `sol` 系列）或 `config.toml` 默认模型 | `low` / `medium` | 若本对话已定档位可直接报备执行；首次调用一句话确认 |
+| **L2：标准开发 / 首轮审阅** | 多文件功能实现、常规重构、首轮只读幻觉审阅（`review`） | `config.toml` 当前主力模型（如旗舰 `astra` 或 `sol`） | `medium` / `high` | 首次调用简短确认，确认后本对话沿用 |
+| **L3：高难攻坚 / 大型重构** | 大型多模块重构、复杂算法与并发排错、高风险架构证伪审阅 | 本机最新旗舰模型（如 `gpt-6.3-astra`） | `high` / `xhigh`（极难且用户同意时可用 `max`） | **必须先向用户确认**模型与高档推理强度 |
 
 ## 第二步：写极简任务书并派单
 
@@ -66,7 +72,7 @@ description: >-
   --prompt-file /tmp/codex-task.md
 ```
 
-*(仅在需要临时覆盖脚本默认模型时追加 `--model <model>`。)*
+*(需要指定特定模型时追加 `--model <slug>`；不传则自动使用 `~/.codex/config.toml` 当前默认模型。)*
 
 - 大范围高风险重构或脏工作区可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID。
 - **续接 vs 开新窗规则**：
@@ -75,13 +81,13 @@ description: >-
     ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
       --mode resume \
       --session <SESSION_ID> \
-      --effort high \
+      --effort medium \
       --cd <EXEC_DIR> \
       --prompt-file /tmp/codex-fix.md
     ```
   - **跨大阶段切换，或隔夜/长时间中断且上一阶段已验收**：不要背着庞大的冷缓存历史硬 `resume`，由主控 Agent 基于现有产物和 `git diff` 写一份精简交接单，直接开全新 `--mode exec` 窗口。
 
-### 模式 B：反向审阅（用 Codex 抓主控的幻觉）
+### 模式 B：反向审阅（证伪优先 + 复查收敛）
 
 当主控 Agent 刚出了关键技术方案、或直接改了核心代码，需要核查是否存在虚构 API、参数错配、边界漏判或逻辑漏洞时：
 
@@ -94,6 +100,8 @@ description: >-
 ```
 
 - `--mode review` 强制使用 `-s read-only` 沙箱，绝不修改工作区文件。
+- **首轮审阅（证伪优先）**：不要用“测试都过了，请确认通过”这类引导句；在任务书里列出核心不变量与高风险边界，要求 Codex 主动找能打穿方案或代码的具体反例。
+- **二轮复查（复查收敛）**：修完上一轮问题后再做复查时，在任务书里明确标注“本轮为 recheck 复查”，列出已关闭的上一轮问题清单，要求只核查原问题是否关闭及有无直接回归，禁止不断新开无关的次要 P2 枝节。
 
 ## 第三步：独立小窗口翻译（严禁直接读原始长输出）
 
@@ -119,7 +127,7 @@ description: >-
 **模式 B（反向审阅结果翻译）**：
 > 读取 `<OUTPUT_FILE>`。把 Codex 的审阅意见翻译成纯事实人话清单：
 > 1. 保留**真实存在的幻觉、API/字段错配、类型错误、明确 Bug、逻辑矛盾**，以及**针对外部不可信输入的必要校验或针对缺陷的回归测试建议**（附文件路径和行号）。
-> 2. **丢弃**与当前任务无关的仪式感工程建议（如未要求的冒烟测试、探针、SHA-256 清单、或受控内部参数的冗余防御日志）。
+> 2. **丢弃**与当前任务无关的仪式感工程建议（如未要求的冒烟测试、探针、SHA-256 清单、或受控内部参数的冗余防御日志）；若本轮为复查（recheck），同时丢弃与原问题无关的新增次要吹毛求疵项。
 > 3. 如果没有真问题，直接回复“未发现实质问题”。
 
 ## 第四步：主控质检裁剪与汇报
