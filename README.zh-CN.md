@@ -178,6 +178,7 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 主要参数与环境变量说明：
 * `--mode`：执行模式，支持 `setup`（零 Token 环境自检）、`ui`（启动/查看本地实时看板）、`exec`（默认）、`review`（只读核查）与 `resume`（续接历史会话）。
 * `--session`：配合 `--mode resume` 使用的会话 ID（由上一次执行的 `SESSION_ID` 返回；省略时回退为 `--last`）。
+* `--conversation`：可选，标记所属对话 ID 以便看板按「本对话」筛选（默认读取 `CODEX_DUO_CONVERSATION_ID`，在 Antigravity 内调用时自动识别）。
 * `--model`：可选，指定 Codex 模型名称（默认读取环境变量 `CODEX_MODEL`；均未设置时自动继承 `~/.codex/config.toml` 默认模型）。
 * `--effort`：可选，推理档位（`low`、`medium`、`high`、`xhigh`、`max`、`ultra`；默认读取 `CODEX_EFFORT`；均未设置时继承 `~/.codex/config.toml`）。
 * `--cd`：目标工作区目录。

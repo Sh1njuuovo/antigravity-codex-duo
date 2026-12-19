@@ -76,6 +76,7 @@ cat "$HOME/event"
     def test_invalid_arguments_leave_no_runs(self):
         cases = [
             ("--unknown",), ("--model",), ("--out", "--no-ui"),
+            ("--conversation",), ("--conversation", "--no-ui"),
             ("--mode", "invalid"), ("--cd", "missing"),
             ("--mode", "review", "--worktree"), ("--mode", "resume", "--worktree"),
         ]
@@ -85,6 +86,30 @@ cat "$HOME/event"
         self.run_duo(code=2)
         self.run_duo("--prompt-file", "missing", code=2)
         self.assertFalse(self.runs.exists())
+
+    def test_conversation_id(self):
+        metadata = '{"conversationId":"source","tool":{"conversationId":"nested"}}'
+        cases = [
+            (["--conversation", "cli"], "env", metadata, "cli"),
+            ([], "env", metadata, "env"),
+            ([], "", metadata, "source"),
+            ([], "", '{"tool":{"conversationId":"nested"}}', "nested"),
+            ([], "", "invalid", ""),
+            ([], "", "", ""),
+        ]
+        for args, env_id, source, expected in cases:
+            with self.subTest(args=args, env_id=env_id, source=source):
+                env = {}
+                if env_id:
+                    env["CODEX_DUO_CONVERSATION_ID"] = env_id
+                if source:
+                    env["ANTIGRAVITY_SOURCE_METADATA"] = source
+                with patch.dict(os.environ, env):
+                    output = self.run_duo("--prompt-file", "../prompt", *args)
+                run_id = output.split("RUN_ID=")[1].splitlines()[0]
+                run = self.runs / run_id
+                self.assertEqual(json.loads((run / "meta.json").read_text())["conversation_id"], expected)
+                self.assertEqual(dashboard.load_run_summary(run)["conversation_id"], expected)
 
     def test_setup_config(self):
         self.assertIn("CONFIG=not_read", self.run_duo("--mode", "setup"))
@@ -206,7 +231,9 @@ cat "$HOME/event"
     def test_http(self):
         run = self.runs / "test-run"
         run.mkdir(parents=True)
-        (run / "meta.json").write_text(json.dumps({"status": "ok", "mode": "review"}))
+        (run / "meta.json").write_text(json.dumps({
+            "status": "ok", "mode": "review", "conversation_id": "conv-1",
+        }))
         (run / "output.txt").write_text("review result")
         opener = build_opener(ProxyHandler({}))
         with dashboard.ThreadingHTTPServer(("127.0.0.1", 0), dashboard.DashboardHandler) as server:
@@ -219,12 +246,15 @@ cat "$HOME/event"
                 self.assertTrue(health["ok"])
                 self.assertEqual(health["plugin"], dashboard.PLUGIN_ID)
                 self.assertEqual(health["runs_dir"], str(self.runs))
+                with opener.open(base + "/runs", timeout=3) as response:
+                    self.assertEqual(json.load(response)[0]["conversation_id"], "conv-1")
                 with opener.open(base + "/runs/test-run", timeout=3) as response:
                     detail = json.load(response)
                 self.assertEqual(detail["run_id"], run.name)
                 self.assertEqual(detail["output"], "review result")
                 midnight = int(datetime.combine(date.today(), datetime.min.time()).timestamp())
                 old = self.make_run("old", midnight - 1)
+                self.assertEqual(dashboard.load_run_summary(old)["conversation_id"], "")
                 today = self.make_run("today", midnight)
                 active = self.make_run("active", midnight - 1, "running")
                 with opener.open(base + "/runs/cleanup", data=b"", timeout=3) as response:

@@ -17,11 +17,12 @@ WORKDIR="$(pwd)"
 PROMPT_FILE=""
 OUT_FILE=""
 SESSION_ID=""
+CONVERSATION_ID="${CODEX_DUO_CONVERSATION_ID:-}"
 USE_WORKTREE="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode|--model|--effort|--cd|--prompt-file|--out|--session)
+    --mode|--model|--effort|--cd|--prompt-file|--out|--session|--conversation)
       if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
         echo "ERROR: $1 requires a value" >&2
         exit 2
@@ -36,6 +37,7 @@ while [[ $# -gt 0 ]]; do
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
     --out) OUT_FILE="$2"; shift 2 ;;
     --session) SESSION_ID="$2"; shift 2 ;;
+    --conversation) CONVERSATION_ID="$2"; shift 2 ;;
     --worktree) USE_WORKTREE="true"; shift 1 ;;
     --no-ui) NO_UI="1"; shift 1 ;;
     --no-schema) NO_SCHEMA=1; shift 1 ;;
@@ -177,9 +179,17 @@ write_meta() {
   local edir="$4"
   local sid="$5"
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" <<'PY'
-import json, sys
-path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file = sys.argv[1:]
+    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" "$CONVERSATION_ID" <<'PY'
+import json, os, sys
+path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file, conversation_id = sys.argv[1:]
+if not conversation_id:
+    try:
+        source = json.loads(os.environ.get("ANTIGRAVITY_SOURCE_METADATA", "{}"))
+        conversation_id = source.get("conversationId") or source.get("tool", {}).get("conversationId", "")
+        if not isinstance(conversation_id, str):
+            conversation_id = ""
+    except (json.JSONDecodeError, AttributeError):
+        conversation_id = ""
 data = {
     "status": st,
     "exit_code": int(rc) if rc != "" else None,
@@ -193,6 +203,7 @@ data = {
     "exec_dir": edir,
     "use_worktree": (wt == "true"),
     "session_id": sid,
+    "conversation_id": conversation_id,
     "pid": int(pid),
 }
 with open(path, "w", encoding="utf-8") as f:

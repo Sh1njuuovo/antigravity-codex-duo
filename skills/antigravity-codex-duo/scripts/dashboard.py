@@ -301,6 +301,7 @@ def load_run_summary(run_dir: Path, meta=None, parsed=None) -> Optional[Dict[str
 
     return {
         "run_id": run_dir.name,
+        "conversation_id": meta.get("conversation_id", ""),
         "title": title,
         "status": status,
         "mode": meta.get("mode", "exec"),
@@ -516,14 +517,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 12px;
     color: var(--text-sec);
   }
-  .run-filters { gap: 4px; flex-wrap: wrap; }
+  .run-filters { gap: 3px; justify-content: flex-start; flex-wrap: wrap; }
   .run-filters button {
     font: inherit;
     color: var(--text-sec);
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 6px;
-    padding: 4px 7px;
+    padding: 4px 5px;
     cursor: pointer;
   }
   .run-filters button[aria-pressed="true"] {
@@ -531,7 +532,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     background: var(--blue-bg);
     border-color: var(--blue-bg);
   }
-  #cleanup { margin-left: auto; }
+  .run-filters button:disabled { opacity: .5; cursor: default; }
+  #cleanup { margin-left: auto; font-size: 11px; padding: 3px 4px; }
   .run-day { padding: 10px 12px 6px; font-size: 12px; color: var(--text-sec); }
   .toggle-label {
     display: inline-flex;
@@ -880,8 +882,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span class="live-pill" id="connPill"><span class="live-dot"></span>Live</span>
       </div>
       <div class="brand-sub run-filters">
-        <button id="todayView" aria-pressed="true" onclick="setView(false)">今天</button>
-        <button id="allView" aria-pressed="false" onclick="setView(true)">全部</button>
+        <button id="convView" aria-pressed="false" disabled onclick="setView('conv')">本对话</button>
+        <button id="todayView" aria-pressed="true" onclick="setView('today')">今天</button>
+        <button id="allView" aria-pressed="false" onclick="setView('all')">全部</button>
         <button id="cleanup" hidden onclick="cleanupHistory()">清理历史</button>
       </div>
       <div class="brand-sub">
@@ -905,7 +908,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 <script>
 let runs = [];
-let showAll = false;
+let view = 'today';
+let activeConvId = '';
 let initialLoad = true;
 const mainPane = document.getElementById('mainPane');
 const waiting = mainPane.innerHTML;
@@ -962,18 +966,24 @@ function renderSidebar() {
   now.setDate(now.getDate() - 1);
   const yesterday = dateFormat.format(now);
   const todayRuns = runs.filter(r => runDay(r) === today);
-  const visible = showAll ? runs : todayRuns;
-  if (!visible.some(r => r.run_id === selectedId)) {
+  const visible = view === 'conv' ? runs.filter(r => r.conversation_id === activeConvId)
+    : view === 'all' ? runs : todayRuns;
+  let selected = visible.find(r => r.run_id === selectedId);
+  if (!selected) {
     if (selectedId) history.replaceState(null, '', location.pathname + location.search);
-    selectedId = visible[0]?.run_id ?? null;
+    selected = visible[0];
+    selectedId = selected?.run_id ?? null;
     currentDetail = null;
     mainPane.innerHTML = waiting;
   }
-  document.getElementById('todayView').setAttribute('aria-pressed', !showAll);
-  document.getElementById('allView').setAttribute('aria-pressed', showAll);
+  if (selected?.conversation_id) activeConvId = selected.conversation_id;
+  document.getElementById('convView').disabled = !activeConvId;
+  for (const name of ['conv', 'today', 'all']) {
+    document.getElementById(name + 'View').setAttribute('aria-pressed', view === name);
+  }
   document.getElementById('cleanup').hidden = !runs.some(r => runDay(r) < today && r.status !== 'running');
   let input = 0, output = 0, cached = 0;
-  for (const r of todayRuns) {
+  for (const r of view === 'conv' ? visible : todayRuns) {
     if (!r.usage) continue;
     input += r.usage.input_tokens || 0;
     output += r.usage.output_tokens || 0;
@@ -981,19 +991,20 @@ function renderSidebar() {
   }
   const hitRate = input ? Math.round(cached * 100 / input) + '%' : '暂无';
   document.getElementById('todayUsage').textContent = input || output
-    ? `今日 Token 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中率 ${hitRate}`
+    ? `${view === 'conv' ? '本对话' : '今日'} Token 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中率 ${hitRate}`
     : '';
-  document.getElementById('runCount').textContent = `${showAll ? '共' : '今天'} ${visible.length} 个`;
+  const scope = {conv: '本对话', today: '今天', all: '共'}[view];
+  document.getElementById('runCount').textContent = `${scope} ${visible.length} 个`;
   const box = document.getElementById('runsList');
   if (!visible.length) {
-    box.innerHTML = `<div class="run-day">${showAll ? '暂无运行记录' : '今天暂无任务'}</div>`;
+    box.innerHTML = `<div class="run-day">${view === 'all' ? '暂无运行记录' : scope + '暂无任务'}</div>`;
     return;
   }
   let previousDay;
   box.innerHTML = visible.map(r => {
     const day = runDay(r);
     const label = day === today ? '今天' : day === yesterday ? '昨天' : day;
-    const heading = showAll && day !== previousDay ? `<div class="run-day">${label}</div>` : '';
+    const heading = view !== 'today' && day !== previousDay ? `<div class="run-day">${label}</div>` : '';
     previousDay = day;
     return `${heading}
     <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" data-run="${esc(r.run_id)}" onclick="location.hash = 'run=' + this.dataset.run">
@@ -1012,8 +1023,8 @@ function renderSidebar() {
   }).join('');
 }
 
-function setView(all) {
-  showAll = all;
+function setView(name) {
+  view = name;
   renderSidebar();
   fetchDetail();
 }
@@ -1264,11 +1275,23 @@ async function fetchDetail() {
 }
 
 function openHash() {
-  const id = new URLSearchParams(location.hash.slice(1)).get('run');
-  const run = runs.find(r => r.run_id === id);
-  if (!run) return;
-  if (runDay(run) !== dateFormat.format(new Date())) showAll = true;
-  selectedId = id;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const run = runs.find(r => r.run_id === params.get('run'));
+  const conv = params.get('conv');
+  if (conv) {
+    activeConvId = conv;
+    view = 'conv';
+    selectedId = run?.conversation_id === conv ? run.run_id : null;
+  } else if (run) {
+    selectedId = run.run_id;
+    if (run.conversation_id) {
+      activeConvId = run.conversation_id;
+      if (initialLoad) view = 'conv';
+    } else if (view === 'conv') {
+      view = 'all';
+    }
+    if (view === 'today' && runDay(run) !== dateFormat.format(new Date())) view = 'all';
+  }
 }
 
 window.addEventListener('hashchange', () => {
@@ -1288,9 +1311,10 @@ async function refreshRuns() {
       openHash();
       initialLoad = false;
     } else if (document.getElementById('autoFollow').checked) {
-      const newRun = runs.find(r => r.status === 'running' && !previousIds.has(r.run_id));
+      const newRun = runs.find(r => r.status === 'running' && !previousIds.has(r.run_id)
+        && (view !== 'conv' || r.conversation_id === activeConvId));
       if (newRun) {
-        if (runDay(newRun) !== dateFormat.format(new Date())) showAll = true;
+        if (view === 'today' && runDay(newRun) !== dateFormat.format(new Date())) view = 'all';
         selectedId = newRun.run_id;
         history.replaceState(null, '', `#run=${selectedId}`);
       }

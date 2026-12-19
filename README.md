@@ -178,6 +178,7 @@ Once installed, start any Antigravity conversation and describe your task natura
 Supported flags & environment variables:
 * `--mode`: `setup` (zero-token check), `ui` (start/show local live dashboard), `exec` (default), `review` (read-only), or `resume` (continues a previous session).
 * `--session`: Target Codex session ID for `--mode resume` (returned as `SESSION_ID` by the previous run; falls back to `--last` if omitted).
+* `--conversation`: Optional conversation ID for dashboard per-conversation filtering (defaults to `$CODEX_DUO_CONVERSATION_ID`, or auto-detected from Antigravity's environment).
 * `--model`: Optional Codex model slug override (defaults to `$CODEX_MODEL`, or inherits `~/.codex/config.toml` when unset).
 * `--effort`: Optional reasoning effort override (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`; defaults to `$CODEX_EFFORT`, or inherits `~/.codex/config.toml` when unset).
 * `--cd`: Target workspace directory.
