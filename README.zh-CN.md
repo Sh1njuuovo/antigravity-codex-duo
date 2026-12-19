@@ -183,6 +183,7 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 * `--cd`：目标工作区目录。
 * `--worktree`：在独立托管的 Git worktree 中执行 `exec`（实际目录将通过 `EXEC_DIR` 返回）。
 * `--out`：自定义 Codex 最终回复的输出文件路径。
+* `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`：关闭 `exec` / `resume` 默认启用的 5 字段 `--output-schema` 结构化收口（适合不兼容 Structured Outputs 的中转站）。
 * `--no-ui` / `CODEX_DUO_NO_UI=1`：禁用自动拉起本地实时看板。
 * `CODEX_DUO_PORT`：本地看板端口（默认 `8765`，仅监听 `127.0.0.1`）。
 * `CODEX_BIN`：可选，指定非默认 `PATH` 中的 `codex` 可执行文件路径。
@@ -198,6 +199,8 @@ antigravity-codex-duo/
 ├── README.zh-CN.md                                # 中文文档
 ├── LICENSE                                        # MIT 开源协议
 ├── examples/                                      # 真实案例与量化对比记录
+├── tests/
+│   └── test_duo.py                                # 零依赖离线 unittest 回归测试
 ├── rules/
 │   └── AGENTS.md                                  # 轻量常驻规则（路由、档位确认、防污染、diff 质检）
 └── skills/
@@ -205,6 +208,7 @@ antigravity-codex-duo/
         ├── SKILL.md                               # 按需加载的完整协作手册
         └── scripts/
             ├── run_codex.sh                       # setup/ui/exec/review/resume 轻量封装脚本
+            ├── report.schema.json                 # exec/resume 默认 5 字段结构化输出约束
             └── dashboard.py                       # 零依赖本地实时浅色看板（127.0.0.1）
 ```
 

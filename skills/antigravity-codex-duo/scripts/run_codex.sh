@@ -3,6 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DASHBOARD_PY="${SCRIPT_DIR}/dashboard.py"
+SCHEMA_FILE="${SCRIPT_DIR}/report.schema.json"
+NO_SCHEMA="${CODEX_DUO_NO_SCHEMA:-0}"
 CODEX_BIN="${CODEX_BIN:-codex}"
 DASHBOARD_PORT="${CODEX_DUO_PORT:-8765}"
 DATA_DIR="${CODEX_DUO_DATA_DIR:-$HOME/.cache/antigravity-codex-duo}"
@@ -36,6 +38,7 @@ while [[ $# -gt 0 ]]; do
     --session) SESSION_ID="$2"; shift 2 ;;
     --worktree) USE_WORKTREE="true"; shift 1 ;;
     --no-ui) NO_UI="1"; shift 1 ;;
+    --no-schema) NO_SCHEMA=1; shift 1 ;;
     *)
       echo "Unknown option: $1" >&2
       exit 2
@@ -220,12 +223,20 @@ if [[ -n "$EFFORT" ]]; then
   MODEL_ARGS+=(-c "model_reasoning_effort=\"$EFFORT\"")
 fi
 
+SCHEMA_ARGS=()
+if [[ "$MODE" != "review" && "$NO_SCHEMA" != "1" && -f "$SCHEMA_FILE" ]]; then
+  SCHEMA_ARGS=(--output-schema "$SCHEMA_FILE")
+fi
+
 EXIT_CODE=0
 case "$MODE" in
   exec)
     CMD=("$CODEX_BIN" exec --skip-git-repo-check --approve-for-me -C "$WORKDIR")
     if [[ ${#MODEL_ARGS[@]} -gt 0 ]]; then
       CMD+=("${MODEL_ARGS[@]}")
+    fi
+    if [[ ${#SCHEMA_ARGS[@]} -gt 0 ]]; then
+      CMD+=("${SCHEMA_ARGS[@]}")
     fi
     CMD+=(--json -o "$OUT_FILE")
     if [[ "$USE_WORKTREE" == "true" ]]; then
@@ -248,6 +259,9 @@ case "$MODE" in
       CMD=("$CODEX_BIN" exec resume --skip-git-repo-check)
       if [[ ${#MODEL_ARGS[@]} -gt 0 ]]; then
         CMD+=("${MODEL_ARGS[@]}")
+      fi
+      if [[ ${#SCHEMA_ARGS[@]} -gt 0 ]]; then
+        CMD+=("${SCHEMA_ARGS[@]}")
       fi
       CMD+=(--json -o "$OUT_FILE")
       if [[ -n "$SESSION_ID" ]]; then

@@ -183,6 +183,7 @@ Supported flags & environment variables:
 * `--cd`: Target workspace directory.
 * `--worktree`: Run `exec` inside an isolated managed Git worktree (the actual path is returned as `EXEC_DIR`).
 * `--out`: Optional output file path for Codex's final message.
+* `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`: Disable the default 5-field `--output-schema` constraint on `exec` / `resume` (useful if a custom API relay does not support Structured Outputs).
 * `--no-ui` / `CODEX_DUO_NO_UI=1`: Disable auto-starting the local dashboard.
 * `CODEX_DUO_PORT`: Local dashboard port (default `8765`, bound strictly to `127.0.0.1`).
 * `CODEX_BIN`: Optional override for the `codex` binary path (defaults to `codex` on `PATH`).
@@ -198,6 +199,8 @@ antigravity-codex-duo/
 ├── README.zh-CN.md                                # Documentation (Simplified Chinese)
 ├── LICENSE                                        # MIT License
 ├── examples/                                      # Real-world benchmark & walkthrough records
+├── tests/
+│   └── test_duo.py                                # Zero-dependency offline unittest suite
 ├── rules/
 │   └── AGENTS.md                                  # Lightweight always-on routing & quality rules
 └── skills/
@@ -205,6 +208,7 @@ antigravity-codex-duo/
         ├── SKILL.md                               # On-demand orchestration playbook
         └── scripts/
             ├── run_codex.sh                       # Non-interactive setup/ui/exec/review/resume wrapper
+            ├── report.schema.json                 # Minimal 5-field --output-schema for exec/resume
             └── dashboard.py                       # Zero-dependency local live workbench (127.0.0.1)
 ```
 

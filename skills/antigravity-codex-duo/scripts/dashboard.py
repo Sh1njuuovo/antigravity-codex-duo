@@ -676,6 +676,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--text-sec);
   }
   .card-body { padding: 12px 14px; }
+  .report { background: var(--surface-subtle); padding: 12px 14px; border-radius: 8px; overflow-wrap: anywhere; }
+  .report p, .report li { white-space: pre-wrap; }
+  .report h4, .report details { margin-top: 12px; }
+  .report ul { padding-left: 18px; }
+  .report summary { color: var(--text-sec); text-decoration: underline; }
   details > summary {
     list-style: none;
     cursor: pointer;
@@ -822,6 +827,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span>自动追踪最新</span>
         </label>
       </div>
+      <div id="todayUsage" class="brand-sub"></div>
     </div>
     <div class="runs-list" id="runsList"></div>
   </aside>
@@ -877,6 +883,18 @@ function copyText(text, el) {
 }
 
 function renderSidebar() {
+  const today = new Date().toDateString();
+  let input = 0, output = 0, cached = 0;
+  for (const r of runs) {
+    if (!r.usage || new Date(r.started_at * 1000).toDateString() !== today) continue;
+    input += r.usage.input_tokens || 0;
+    output += r.usage.output_tokens || 0;
+    cached += r.usage.cached_input_tokens || 0;
+  }
+  const hitRate = input ? Math.round(cached * 100 / input) + '%' : '暂无';
+  document.getElementById('todayUsage').textContent = input || output
+    ? `今日 Token 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中率 ${hitRate}`
+    : '';
   document.getElementById('runCount').textContent = `${runs.length} 个任务`;
   const box = document.getElementById('runsList');
   if (!runs.length) {
@@ -1014,8 +1032,33 @@ function renderTimeline(d) {
   return html;
 }
 
+function renderReport(output) {
+  const raw = `<pre>${esc(output || '（尚未生成最终回复）')}</pre>`;
+  let report;
+  try {
+    report = JSON.parse(output);
+  } catch {
+    return raw;
+  }
+  if (!report || typeof report !== 'object' || !('status' in report && 'summary' in report)) return raw;
+
+  function section(title, items) {
+    const heading = `<h4>${title}</h4>`;
+    if (!Array.isArray(items) || !items.length) return heading + '无';
+    return heading + `<ul>${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul>`;
+  }
+  return `<div class="report">
+    <strong>状态 · ${esc(report.status)}</strong>
+    <p>${esc(report.summary)}</p>
+    ${section('改动文件', report.files_changed)}
+    ${section('已跑命令', report.commands_run)}
+    ${section('待关注问题', report.open_issues)}
+    <details data-key="raw-output-json"><summary>原始 JSON</summary>${raw}</details>
+  </div>`;
+}
+
 function renderOutput(d) {
-  let html = `<div class="card"><div class="card-head"><span>Codex 最终回复 (output.txt)</span></div><div class="card-body"><pre>${esc(d.output || '（尚未生成最终回复）')}</pre></div></div>`;
+  let html = `<div class="card"><div class="card-head"><span>Codex 最终回复 (output.txt)</span></div><div class="card-body">${renderReport(d.output)}</div></div>`;
   if (d.stderr && d.stderr.trim()) {
     html += `<div class="card"><div class="card-head" style="color:var(--red);"><span>错误日志 (stderr.log)</span></div><div class="card-body"><pre>${esc(d.stderr)}</pre></div></div>`;
   }
