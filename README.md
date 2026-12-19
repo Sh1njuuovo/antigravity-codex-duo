@@ -186,6 +186,7 @@ Supported flags & environment variables:
 * `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`: Disable the default 5-field `--output-schema` constraint on `exec` / `resume` (useful if a custom API relay does not support Structured Outputs).
 * `--no-ui` / `CODEX_DUO_NO_UI=1`: Disable auto-starting the local dashboard.
 * `CODEX_DUO_PORT`: Local dashboard port (default `8765`, bound strictly to `127.0.0.1`).
+* `CODEX_DUO_RETENTION_DAYS`: Auto-prune non-running run directories older than N days (default `7`; set `0` to disable).
 * `CODEX_BIN`: Optional override for the `codex` binary path (defaults to `codex` on `PATH`).
 
 ---

@@ -186,6 +186,7 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 * `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`：关闭 `exec` / `resume` 默认启用的 5 字段 `--output-schema` 结构化收口（适合不兼容 Structured Outputs 的中转站）。
 * `--no-ui` / `CODEX_DUO_NO_UI=1`：禁用自动拉起本地实时看板。
 * `CODEX_DUO_PORT`：本地看板端口（默认 `8765`，仅监听 `127.0.0.1`）。
+* `CODEX_DUO_RETENTION_DAYS`：自动清理早于 N 天且未在运行的旧任务目录（默认 `7`，设为 `0` 关闭）。
 * `CODEX_BIN`：可选，指定非默认 `PATH` 中的 `codex` 可执行文件路径。
 
 ---

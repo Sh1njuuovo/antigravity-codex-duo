@@ -10,11 +10,14 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -367,7 +370,46 @@ def load_run_detail(run_id: str) -> Optional[Dict[str, Any]]:
     return summary
 
 
-def list_runs(limit: int = 40) -> List[Dict[str, Any]]:
+_cleanup_lock = threading.Lock()
+_last_cleanup = None
+
+
+def cleanup_old_runs(before_ts: int) -> int:
+    deleted = 0
+    with _cleanup_lock:
+        for d in get_runs_dir().iterdir():
+            if not RUN_ID_RE.fullmatch(d.name) or d.is_symlink() or not d.is_dir():
+                continue
+            meta = read_meta(d) or {}
+            started = meta.get("started_at")
+            if started is None:
+                started = d.stat().st_mtime
+            if started >= before_ts:
+                continue
+            if meta.get("status") == "running" and is_pid_alive(meta.get("pid")):
+                continue
+            shutil.rmtree(d)
+            deleted += 1
+    return deleted
+
+
+def maybe_cleanup_runs() -> None:
+    global _last_cleanup
+    try:
+        days = int(os.environ.get("CODEX_DUO_RETENTION_DAYS", "7"))
+    except ValueError:
+        days = 0
+    now = int(time.time())
+    key = (get_data_dir(), days)
+    if _last_cleanup and _last_cleanup[0] == key and now - _last_cleanup[1] < 3600:
+        return
+    _last_cleanup = (key, now)
+    if days > 0:
+        cleanup_old_runs(now - days * 86400)
+
+
+def list_runs(limit: Optional[int] = 40) -> List[Dict[str, Any]]:
+    maybe_cleanup_runs()
     runs_dir = get_runs_dir()
     runs = []
     for d in runs_dir.iterdir():
@@ -474,6 +516,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 12px;
     color: var(--text-sec);
   }
+  .run-filters { gap: 4px; flex-wrap: wrap; }
+  .run-filters button {
+    font: inherit;
+    color: var(--text-sec);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 7px;
+    cursor: pointer;
+  }
+  .run-filters button[aria-pressed="true"] {
+    color: var(--blue);
+    background: var(--blue-bg);
+    border-color: var(--blue-bg);
+  }
+  #cleanup { margin-left: auto; }
+  .run-day { padding: 10px 12px 6px; font-size: 12px; color: var(--text-sec); }
   .toggle-label {
     display: inline-flex;
     align-items: center;
@@ -820,8 +879,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span class="brand-title">Antigravity × Codex</span>
         <span class="live-pill" id="connPill"><span class="live-dot"></span>Live</span>
       </div>
+      <div class="brand-sub run-filters">
+        <button id="todayView" aria-pressed="true" onclick="setView(false)">今天</button>
+        <button id="allView" aria-pressed="false" onclick="setView(true)">全部</button>
+        <button id="cleanup" hidden onclick="cleanupHistory()">清理历史</button>
+      </div>
       <div class="brand-sub">
-        <span id="runCount">0 个任务</span>
+        <span id="runCount">今天 0 个</span>
         <label class="toggle-label">
           <input type="checkbox" id="autoFollow" checked>
           <span>自动追踪最新</span>
@@ -841,6 +905,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
 <script>
 let runs = [];
+let showAll = false;
+let initialLoad = true;
+const mainPane = document.getElementById('mainPane');
+const waiting = mainPane.innerHTML;
 let selectedId = null;
 let activeTab = 'timeline';
 let currentDetail = null;
@@ -882,11 +950,31 @@ function copyText(text, el) {
   }, 1000);
 }
 
+const dateFormat = new Intl.DateTimeFormat('sv-SE');
+
+function runDay(run) {
+  return dateFormat.format(run.started_at * 1000);
+}
+
 function renderSidebar() {
-  const today = new Date().toDateString();
+  const now = new Date();
+  const today = dateFormat.format(now);
+  now.setDate(now.getDate() - 1);
+  const yesterday = dateFormat.format(now);
+  const todayRuns = runs.filter(r => runDay(r) === today);
+  const visible = showAll ? runs : todayRuns;
+  if (!visible.some(r => r.run_id === selectedId)) {
+    if (selectedId) history.replaceState(null, '', location.pathname + location.search);
+    selectedId = visible[0]?.run_id ?? null;
+    currentDetail = null;
+    mainPane.innerHTML = waiting;
+  }
+  document.getElementById('todayView').setAttribute('aria-pressed', !showAll);
+  document.getElementById('allView').setAttribute('aria-pressed', showAll);
+  document.getElementById('cleanup').hidden = !runs.some(r => runDay(r) < today && r.status !== 'running');
   let input = 0, output = 0, cached = 0;
-  for (const r of runs) {
-    if (!r.usage || new Date(r.started_at * 1000).toDateString() !== today) continue;
+  for (const r of todayRuns) {
+    if (!r.usage) continue;
     input += r.usage.input_tokens || 0;
     output += r.usage.output_tokens || 0;
     cached += r.usage.cached_input_tokens || 0;
@@ -895,14 +983,20 @@ function renderSidebar() {
   document.getElementById('todayUsage').textContent = input || output
     ? `今日 Token 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中率 ${hitRate}`
     : '';
-  document.getElementById('runCount').textContent = `${runs.length} 个任务`;
+  document.getElementById('runCount').textContent = `${showAll ? '共' : '今天'} ${visible.length} 个`;
   const box = document.getElementById('runsList');
-  if (!runs.length) {
-    box.innerHTML = '<div style="padding:20px 12px;color:var(--text-muted);font-size:12.5px;text-align:center;">暂无运行记录</div>';
+  if (!visible.length) {
+    box.innerHTML = `<div class="run-day">${showAll ? '暂无运行记录' : '今天暂无任务'}</div>`;
     return;
   }
-  box.innerHTML = runs.map(r => `
-    <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" data-run="${esc(r.run_id)}" onclick="selectRun(this.dataset.run, true)">
+  let previousDay;
+  box.innerHTML = visible.map(r => {
+    const day = runDay(r);
+    const label = day === today ? '今天' : day === yesterday ? '昨天' : day;
+    const heading = showAll && day !== previousDay ? `<div class="run-day">${label}</div>` : '';
+    previousDay = day;
+    return `${heading}
+    <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" data-run="${esc(r.run_id)}" onclick="location.hash = 'run=' + this.dataset.run">
       <div class="run-item-top">
         <span class="dot dot-${esc(r.status)}"></span>
         <span class="run-item-title" title="${esc(r.title)}">${esc(r.title)}</span>
@@ -914,7 +1008,20 @@ function renderSidebar() {
         <span>${fmtDur(r.elapsed_seconds)}</span>
       </div>
     </div>
-  `).join('');
+    `;
+  }).join('');
+}
+
+function setView(all) {
+  showAll = all;
+  renderSidebar();
+  fetchDetail();
+}
+
+async function cleanupHistory() {
+  if (!confirm('清理今天之前的历史记录？正在运行的任务会保留。')) return;
+  const res = await fetch('/api/runs/cleanup', {method: 'POST'});
+  if (res.ok) await refreshRuns();
 }
 
 function renderDiff(stat, patch, status) {
@@ -1136,15 +1243,6 @@ function switchTab(tab) {
   if (currentDetail) renderMain(currentDetail);
 }
 
-function selectRun(id, manual) {
-  selectedId = id;
-  if (manual) {
-    window.location.hash = `run=${id}`;
-  }
-  renderSidebar();
-  fetchDetail();
-}
-
 async function fetchDetail() {
   if (!selectedId) return;
   try {
@@ -1165,39 +1263,52 @@ async function fetchDetail() {
   } catch (_) {}
 }
 
-window.addEventListener('hashchange', () => {
+function openHash() {
   const id = new URLSearchParams(location.hash.slice(1)).get('run');
-  if (id && id !== selectedId) selectRun(id, false);
+  const run = runs.find(r => r.run_id === id);
+  if (!run) return;
+  if (runDay(run) !== dateFormat.format(new Date())) showAll = true;
+  selectedId = id;
+}
+
+window.addEventListener('hashchange', () => {
+  openHash();
+  renderSidebar();
+  fetchDetail();
 });
+
+async function refreshRuns() {
+  try {
+    const res = await fetch('/api/runs?all=1');
+    if (!res.ok) return;
+    const previousIds = new Set(runs.map(r => r.run_id));
+    runs = await res.json();
+    runs.sort((a, b) => b.started_at - a.started_at);
+    if (initialLoad) {
+      openHash();
+      initialLoad = false;
+    } else if (document.getElementById('autoFollow').checked) {
+      const newRun = runs.find(r => r.status === 'running' && !previousIds.has(r.run_id));
+      if (newRun) {
+        if (runDay(newRun) !== dateFormat.format(new Date())) showAll = true;
+        selectedId = newRun.run_id;
+        history.replaceState(null, '', `#run=${selectedId}`);
+      }
+    }
+    renderSidebar();
+    await fetchDetail();
+    document.getElementById('connPill').innerHTML = '<span class="live-dot"></span>Live';
+  } catch (_) {
+    document.getElementById('connPill').textContent = '离线';
+  }
+}
 
 async function poll() {
   if (document.visibilityState === 'hidden') {
     setTimeout(poll, 2500);
     return;
   }
-  try {
-    const res = await fetch('/api/runs');
-    if (res.ok) {
-      const previousIds = new Set(runs.map(r => r.run_id));
-      runs = await res.json();
-      const newRun = runs.find(r => r.status === 'running' && !previousIds.has(r.run_id));
-      const autoFollow = document.getElementById('autoFollow').checked;
-      const hashMatch = window.location.hash.match(/run=([A-Za-z0-9._-]+)/);
-      if (!selectedId && hashMatch && runs.some(r => r.run_id === hashMatch[1])) {
-        selectedId = hashMatch[1];
-      } else if (!selectedId && runs.length) {
-        selectedId = runs[0].run_id;
-      } else if (autoFollow && newRun) {
-        selectedId = newRun.run_id;
-        history.replaceState(null, '', `#run=${selectedId}`);
-      }
-      renderSidebar();
-      await fetchDetail();
-      document.getElementById('connPill').innerHTML = '<span class="live-dot"></span>Live';
-    }
-  } catch (_) {
-    document.getElementById('connPill').textContent = '离线';
-  }
+  await refreshRuns();
   const hasRunning = runs.some(r => r.status === 'running');
   setTimeout(poll, hasRunning ? 1000 : 3500);
 }
@@ -1222,6 +1333,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def do_POST(self) -> None:
+        if urlparse(self.path).path != "/api/runs/cleanup":
+            self._send_json({"error": "not found"}, code=404)
+            return
+        midnight = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        self._send_json({"ok": True, "deleted": cleanup_old_runs(midnight)})
+
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
@@ -1229,7 +1347,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "plugin": PLUGIN_ID, "runs_dir": str(get_runs_dir())})
             return
         if path == "/api/runs":
-            self._send_json(list_runs())
+            self._send_json(list_runs(None) if parsed.query == "all=1" else list_runs())
             return
         if path.startswith("/api/runs/"):
             run_id = path[len("/api/runs/"):]
@@ -1323,6 +1441,7 @@ def main() -> int:
     ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer((args.host, args.port), DashboardHandler)
     try:
+        maybe_cleanup_runs()
         server.serve_forever()
     except KeyboardInterrupt:
         pass

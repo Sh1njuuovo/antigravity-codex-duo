@@ -5,7 +5,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from datetime import date, datetime
 from unittest.mock import patch
 from urllib.request import ProxyHandler, build_opener
 
@@ -175,6 +177,32 @@ cat "$HOME/event"
         self.assertEqual(summary["finished_at"], 115)
         self.assertEqual(summary["elapsed_seconds"], 15)
 
+    def make_run(self, name, started_at, status="ok"):
+        run = self.runs / name
+        run.mkdir(parents=True)
+        (run / "meta.json").write_text(json.dumps({
+            "status": status, "started_at": started_at, "pid": os.getpid(),
+        }))
+        return run
+
+    def test_retention(self):
+        now = int(time.time())
+        expired = self.make_run("expired", now - 8 * 86400)
+        recent = self.make_run("recent", now - 3 * 86400)
+        active = self.make_run("active", now - 9 * 86400, "running")
+        for value in ("0", "-1", "invalid"):
+            os.environ["CODEX_DUO_RETENTION_DAYS"] = value
+            self.assertEqual(len(dashboard.list_runs()), 3)
+            self.assertTrue(expired.exists())
+        del os.environ["CODEX_DUO_RETENTION_DAYS"]
+        dashboard.list_runs()
+        self.assertFalse(expired.exists())
+        self.assertTrue(recent.exists())
+        os.environ["CODEX_DUO_RETENTION_DAYS"] = "2"
+        dashboard.list_runs()
+        self.assertFalse(recent.exists())
+        self.assertTrue(active.exists())
+
     def test_http(self):
         run = self.runs / "test-run"
         run.mkdir(parents=True)
@@ -195,6 +223,16 @@ cat "$HOME/event"
                     detail = json.load(response)
                 self.assertEqual(detail["run_id"], run.name)
                 self.assertEqual(detail["output"], "review result")
+                midnight = int(datetime.combine(date.today(), datetime.min.time()).timestamp())
+                old = self.make_run("old", midnight - 1)
+                today = self.make_run("today", midnight)
+                active = self.make_run("active", midnight - 1, "running")
+                with opener.open(base + "/runs/cleanup", data=b"", timeout=3) as response:
+                    self.assertEqual(json.load(response), {"ok": True, "deleted": 1})
+                self.assertFalse(old.exists())
+                self.assertTrue(today.exists())
+                self.assertTrue(active.exists())
+                self.assertTrue(run.exists())
             finally:
                 server.shutdown()
                 thread.join()
