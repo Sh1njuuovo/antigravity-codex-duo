@@ -44,8 +44,8 @@ flowchart LR
     User["User"] <-->|"Concise human interaction"| Gemini["Gemini Neon<br/>Architect / UI Owner / Reviewer"]
     Gemini -->|"1. Minimal task spec + guardrails"| Exec["Codex CLI (exec / resume)<br/>sandbox: workspace-write"]
     Gemini -->|"2. Hallucination audit"| Review["Codex CLI (review)<br/>sandbox: read-only"]
-    Exec -->|"Raw logs & output -> /tmp"| Translator["Isolated Subagent<br/>(Lightweight Flash Model)"]
-    Review -->|"Raw logs & output -> /tmp"| Translator
+    Exec -->|"Raw logs & output -> ~/.cache"| Translator["Isolated Subagent<br/>(Lightweight Flash Model)"]
+    Review -->|"Raw logs & output -> ~/.cache"| Translator
     Translator -->|"Factual summary + bloat alert<br/>(grounded in git diff HEAD)"| Gemini
 ```
 
@@ -56,7 +56,7 @@ flowchart LR
    * **Forward Execution (`exec` / `resume`)**: All substantive coding (both backend and frontend once visual direction is aligned), bug fixes, tests, and refactors are dispatched to Codex via a bounded task spec (goals, external contracts, non-goals, and acceptance command—without micromanaging internal pseudocode, plus a 2-strike stop rule). Codex executes in a `workspace-write` sandbox (`--approve-for-me`, optional `--worktree`).
    * **Reverse Hallucination Audit (`review` — Falsification-First & Convergent)**: After the lead agent drafts a critical design or edits core logic, Codex runs in a `read-only` sandbox instructed to actively construct counterexamples and surface API hallucinations or boundary bugs. Follow-up re-checks (`recheck`) strictly verify closed findings and direct regressions to prevent endless unrelated nitpicking.
 2. **Context Isolation (Preventing Tone Contagion)**
-   * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to temporary files under `/tmp`, returning only compact metadata (`STATUS`, `MODE/MODEL/EFFORT`, `EXEC_DIR`, `SESSION_ID`, `OUTPUT_FILE`, `LOG_FILE`) to the primary conversation.
+   * `run_codex.sh` redirects verbose Codex stdout/stderr logs and final responses to run directories under `~/.cache/antigravity-codex-duo/runs/`, returning only compact metadata (`RUN_ID`, `DASHBOARD_URL`, `STATUS`, `MODE/MODEL/EFFORT`, `EXEC_DIR`, `SESSION_ID`, and file paths) to the primary conversation.
    * A dedicated lightweight subagent (`flash`) reads the raw output alongside `git status --short` and `git diff HEAD` (plus newly created files) inside `EXEC_DIR`, cross-checks verification output in `LOG_FILE`, and returns a concise factual brief plus a bloat alert if unnecessary defensive clutter was introduced.
 3. **Diff-First Quality Gate & Session Hygiene**
    * The lead agent inspects key modified files and flagged diff sections directly before reporting back, removing unrequested defensive branches or ceremonial validation scripts (or rejecting them via `--mode resume --session <SESSION_ID>`), and re-runs verification if it edits code directly.
@@ -78,7 +78,7 @@ While exact behavior depends on the host and MCP wrapper implementation, this pl
 | **Context Token Cost** | Minimal (~15-line always-on rule; full playbook loaded on demand). | Often injects tool schemas on every turn unless deferred by the host. |
 | **Runtime Dependencies** | Zero extra daemons or wrappers; invokes the official `codex` binary directly. | Requires maintaining and debugging a separate Node/Python MCP bridge. |
 | **Session & Isolation** | Direct access to official `codex exec`, `resume <SESSION_ID>`, `-s read-only`, `--approve-for-me`, and `--worktree`. | Dependent on third-party wrapper maintenance and feature parity. |
-| **Output Isolation** | Raw logs stay in `/tmp`; translated via an isolated subagent before entering main context. | Tool responses commonly return raw text directly into the main context. |
+| **Output Isolation** | Raw logs stay under `~/.cache/antigravity-codex-duo/runs/`; translated via an isolated subagent before entering main context. | Tool responses commonly return raw text directly into the main context. |
 
 ---
 

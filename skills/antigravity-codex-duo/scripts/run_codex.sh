@@ -19,6 +19,14 @@ USE_WORKTREE="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --mode|--model|--effort|--cd|--prompt-file|--out|--session)
+      if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
+        echo "ERROR: $1 requires a value" >&2
+        exit 2
+      fi
+      ;;
+  esac
+  case "$1" in
     --mode) MODE="$2"; shift 2 ;;
     --model) MODEL="$2"; shift 2 ;;
     --effort) EFFORT="$2"; shift 2 ;;
@@ -35,12 +43,40 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+case "$MODE" in
+  setup|ui|exec|review|resume) ;;
+  *)
+    echo "ERROR: unsupported --mode '$MODE' (use setup, ui, exec, review, or resume)" >&2
+    exit 2
+    ;;
+esac
+if [[ ! -d "$WORKDIR" ]]; then
+  echo "ERROR: --cd directory does not exist: $WORKDIR" >&2
+  exit 2
+fi
+if [[ "$USE_WORKTREE" == "true" && "$MODE" != "exec" ]]; then
+  echo "ERROR: --worktree requires --mode exec" >&2
+  exit 2
+fi
+
+[[ "$WORKDIR" == /* ]] || WORKDIR="$PWD/$WORKDIR"
+[[ "$DATA_DIR" == /* ]] || DATA_DIR="$PWD/$DATA_DIR"
+export CODEX_DUO_DATA_DIR="$DATA_DIR"
+
 CONFIG_FILE="${CODEX_HOME:-$HOME/.codex}/config.toml"
 CFG_MODEL=""
 CFG_EFFORT=""
-if [[ -f "$CONFIG_FILE" ]]; then
-  CFG_MODEL="$(awk -F'"' '/^[[:space:]]*model[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
-  CFG_EFFORT="$(awk -F'"' '/^[[:space:]]*model_reasoning_effort[[:space:]]*=/ {print $2; exit}' "$CONFIG_FILE" || true)"
+if [[ -f "$CONFIG_FILE" && -r "$CONFIG_FILE" ]]; then
+  config_value() {
+    awk -v key="$1" -F'["\047]' '
+      /^[[:space:]]*\[/ {exit}
+      $1 ~ "^[[:space:]]*" key "[[:space:]]*=[[:space:]]*$" {print $2; exit}
+    ' "$CONFIG_FILE"
+  }
+  CFG_MODEL="$(config_value model)"
+  CFG_EFFORT="$(config_value model_reasoning_effort)"
+elif [[ "$MODE" == "setup" ]]; then
+  echo "CONFIG=not_read (missing or unreadable: $CONFIG_FILE)"
 fi
 EFFECTIVE_MODEL="${MODEL:-${CFG_MODEL:-<codex-default>}}"
 EFFECTIVE_EFFORT="${EFFORT:-${CFG_EFFORT:-<codex-default>}}"
@@ -51,7 +87,11 @@ if [[ "$MODE" == "ui" ]]; then
     echo "ERROR=python3 is required for local dashboard"
     exit 1
   fi
-  URL="$(python3 "$DASHBOARD_PY" --ensure --port "$DASHBOARD_PORT")"
+  if ! URL="$(python3 "$DASHBOARD_PY" --ensure --port "$DASHBOARD_PORT")"; then
+    echo "STATUS=failed"
+    echo "ERROR=dashboard failed to start on port $DASHBOARD_PORT (see $DATA_DIR/dashboard-server.log)"
+    exit 1
+  fi
   echo "STATUS=ok"
   echo "DASHBOARD_URL=${URL}"
   exit 0
@@ -89,7 +129,6 @@ RUN_DIR="${DATA_DIR}/runs/${RUN_ID}"
 mkdir -p "$RUN_DIR"
 cp "$PROMPT_FILE" "${RUN_DIR}/prompt.md"
 
-OUT_FILE="${OUT_FILE:-${RUN_DIR}/output.txt}"
 LOG_FILE="${RUN_DIR}/events.jsonl"
 STDERR_FILE="${RUN_DIR}/stderr.log"
 COMBINED_PROMPT="${RUN_DIR}/combined-prompt.tmp"
@@ -119,6 +158,13 @@ EOF
 fi
 
 cat "$PROMPT_FILE" >> "$COMBINED_PROMPT"
+if [[ -n "$OUT_FILE" ]]; then
+  [[ "$OUT_FILE" == /* ]] || OUT_FILE="$PWD/$OUT_FILE"
+  mkdir -p "$(dirname "$OUT_FILE")"
+  : > "$OUT_FILE"
+else
+  OUT_FILE="$RUN_DIR/output.txt"
+fi
 
 STARTED_AT="$(date +%s)"
 write_meta() {
@@ -128,9 +174,9 @@ write_meta() {
   local edir="$4"
   local sid="$5"
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" <<'PY'
+    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" <<'PY'
 import json, sys
-path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid = sys.argv[1:]
+path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file = sys.argv[1:]
 data = {
     "status": st,
     "exit_code": int(rc) if rc != "" else None,
@@ -140,6 +186,7 @@ data = {
     "model": model,
     "effort": effort,
     "workdir": workdir,
+    "output_file": output_file,
     "exec_dir": edir,
     "use_worktree": (wt == "true"),
     "session_id": sid,
@@ -212,10 +259,6 @@ case "$MODE" in
       "${CMD[@]}" < "$COMBINED_PROMPT" > "$LOG_FILE" 2> "$STDERR_FILE"
     ) || EXIT_CODE=$?
     ;;
-  *)
-    echo "ERROR: unsupported --mode '$MODE' (use setup, ui, exec, review, or resume)" >&2
-    exit 2
-    ;;
 esac
 
 ACTUAL_SESSION=""
@@ -253,10 +296,23 @@ else
   ACTUAL_DIR="$WORKDIR"
 fi
 
-if [[ "$MODE" != "review" && "$ACTUAL_DIR" != "UNKNOWN" && -d "$ACTUAL_DIR" ]]; then
-  if git -C "$ACTUAL_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git -C "$ACTUAL_DIR" diff --stat HEAD > "${RUN_DIR}/diff.stat" 2>/dev/null || true
-    git -C "$ACTUAL_DIR" diff HEAD > "${RUN_DIR}/diff.patch" 2>/dev/null || true
+if [[ -f "$LOG_FILE" ]] && command -v python3 >/dev/null 2>&1; then
+  python3 "$DASHBOARD_PY" --export-commands "$LOG_FILE" > "$RUN_DIR/commands.txt" || true
+fi
+if [[ "$MODE" != "review" ]]; then
+  if [[ "$ACTUAL_DIR" != "UNKNOWN" ]] && git -C "$ACTUAL_DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    BASE=HEAD
+    if ! git -C "$ACTUAL_DIR" rev-parse --verify -q HEAD >/dev/null; then
+      BASE="$(git -C "$ACTUAL_DIR" hash-object -t tree /dev/null)"
+    fi
+    git -C "$ACTUAL_DIR" status --short > "$RUN_DIR/status.txt" || true
+    git -C "$ACTUAL_DIR" diff --stat "$BASE" > "$RUN_DIR/diff.stat" 2>/dev/null || true
+    git -C "$ACTUAL_DIR" diff "$BASE" 2>/dev/null | {
+      head -c 65536
+      if IFS= read -r -n 1; then
+        printf '\n… [diff truncated at 64 KB]\n'
+      fi
+    } > "$RUN_DIR/diff.patch" || true
   fi
 fi
 
@@ -273,4 +329,6 @@ echo "EXEC_DIR=${ACTUAL_DIR}"
 echo "SESSION_ID=${ACTUAL_SESSION}"
 echo "OUTPUT_FILE=${OUT_FILE}"
 echo "LOG_FILE=${LOG_FILE}"
+[[ ! -f "$RUN_DIR/commands.txt" ]] || echo "COMMANDS_FILE=$RUN_DIR/commands.txt"
+[[ ! -f "$RUN_DIR/status.txt" ]] || echo "STATUS_FILE=$RUN_DIR/status.txt"
 exit "$EXIT_CODE"

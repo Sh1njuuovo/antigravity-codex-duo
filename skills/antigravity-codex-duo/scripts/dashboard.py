@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -22,7 +23,9 @@ from urllib.parse import urlparse
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("CODEX_DUO_PORT", "8765"))
-RUN_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+PLUGIN_ID = "antigravity-codex-duo"
+RUN_ID_RE = re.compile(r"^(?!\.{1,2}\Z)[A-Za-z0-9._-]+\Z")
+DIFF_LIMIT = 64 * 1024
 
 
 def get_data_dir() -> Path:
@@ -88,6 +91,16 @@ def resolve_rollout_cwd(session_id: str) -> Optional[str]:
 
 
 def parse_events_file(events_path: Path) -> Dict[str, Any]:
+    try:
+        stat = events_path.stat()
+    except FileNotFoundError:
+        return {"events": [], "thread_id": None, "usage": None, "commands_count": 0,
+                "files_changed": [], "last_agent_message": "", "warnings_count": 0}
+    return _parse_events(events_path, stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=64)
+def _parse_events(events_path: Path, mtime_ns: int, size: int) -> Dict[str, Any]:
     events: List[Dict[str, Any]] = []
     thread_id: Optional[str] = None
     usage: Optional[Dict[str, Any]] = None
@@ -95,17 +108,6 @@ def parse_events_file(events_path: Path) -> Dict[str, Any]:
     files_changed: List[str] = []
     last_agent_message = ""
     warnings_count = 0
-
-    if not events_path.exists():
-        return {
-            "events": events,
-            "thread_id": thread_id,
-            "usage": usage,
-            "commands_count": commands_count,
-            "files_changed": files_changed,
-            "last_agent_message": last_agent_message,
-            "warnings_count": warnings_count,
-        }
 
     # Merge item.started / item.updated / item.completed by item.id so live items update in place
     item_index: Dict[str, int] = {}
@@ -225,40 +227,51 @@ def parse_events_file(events_path: Path) -> Dict[str, Any]:
     }
 
 
+def format_patch(raw: bytes) -> str:
+    patch = raw[:DIFF_LIMIT].decode("utf-8", errors="replace")
+    if len(raw) > DIFF_LIMIT:
+        patch += "\n… [diff truncated at 64 KB]\n"
+    return patch
+
+
 def read_live_git_diff(exec_dir: str) -> Dict[str, str]:
+    empty = {"stat": "", "patch": "", "status": ""}
     if not exec_dir or exec_dir == "UNKNOWN" or not os.path.isdir(exec_dir):
-        return {"stat": "", "patch": ""}
+        return empty
+    git = ["git", "-C", exec_dir]
     try:
-        chk = subprocess.run(
-            ["git", "-C", exec_dir, "rev-parse", "--is-inside-work-tree"],
-            capture_output=True, text=True, timeout=3,
-        )
-        if chk.returncode != 0:
-            return {"stat": "", "patch": ""}
-        stat = subprocess.run(
-            ["git", "-C", exec_dir, "diff", "--stat", "HEAD"],
-            capture_output=True, text=True, timeout=4,
-        ).stdout
-        patch = subprocess.run(
-            ["git", "-C", exec_dir, "diff", "HEAD"],
-            capture_output=True, text=True, timeout=4,
-        ).stdout
-        if len(patch) > 60000:
-            patch = patch[:60000] + "\n… [diff truncated at 60 KB]"
-        return {"stat": stat, "patch": patch}
-    except Exception:
-        return {"stat": "", "patch": ""}
+        status = subprocess.run(git + ["status", "--short"], capture_output=True, timeout=4)
+        if status.returncode:
+            return empty
+        base = "HEAD"
+        if subprocess.run(git + ["rev-parse", "--verify", "-q", "HEAD"], capture_output=True, timeout=3).returncode:
+            base = subprocess.check_output(git + ["hash-object", "-t", "tree", os.devnull], timeout=3).decode().strip()
+        stat = subprocess.run(git + ["diff", "--stat", base], capture_output=True, timeout=4)
+        patch = subprocess.run(git + ["diff", base], capture_output=True, timeout=4)
+        return {
+            "stat": stat.stdout.decode(errors="replace"),
+            "patch": format_patch(patch.stdout),
+            "status": status.stdout.decode(errors="replace"),
+        }
+    except (OSError, subprocess.SubprocessError):
+        return empty
 
 
-def load_run_summary(run_dir: Path) -> Optional[Dict[str, Any]]:
+def read_meta(run_dir: Path) -> Optional[Dict[str, Any]]:
     meta_path = run_dir / "meta.json"
     if not meta_path.exists():
         return None
     try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        return json.loads(meta_path.read_text(encoding="utf-8"))
     except Exception:
         return None
 
+
+def load_run_summary(run_dir: Path, meta=None, parsed=None) -> Optional[Dict[str, Any]]:
+    if meta is None:
+        meta = read_meta(run_dir)
+    if meta is None:
+        return None
     status = meta.get("status", "running")
     pid = meta.get("pid")
     if status == "running" and pid and not is_pid_alive(pid):
@@ -266,13 +279,16 @@ def load_run_summary(run_dir: Path) -> Optional[Dict[str, Any]]:
 
     started_at = meta.get("started_at") or int(run_dir.stat().st_mtime)
     finished_at = meta.get("finished_at")
-    elapsed = (finished_at - started_at) if finished_at else max(0, int(time.time()) - started_at)
+    if status == "interrupted" and not finished_at:
+        finished_at = max((int(p.stat().st_mtime) for p in run_dir.iterdir() if p.is_file()), default=started_at)
+    elapsed = max(0, finished_at - started_at) if finished_at else max(0, int(time.time()) - started_at)
 
     prompt_path = run_dir / "prompt.md"
     prompt_text = prompt_path.read_text(encoding="utf-8", errors="replace") if prompt_path.exists() else ""
     title = meta.get("title") or extract_title(prompt_text, meta.get("mode", "exec"))
 
-    parsed = parse_events_file(run_dir / "events.jsonl")
+    if parsed is None:
+        parsed = parse_events_file(run_dir / "events.jsonl")
     session_id = meta.get("session_id") or parsed["thread_id"] or ""
     exec_dir = meta.get("exec_dir") or meta.get("workdir") or ""
     if meta.get("use_worktree") and (not meta.get("exec_dir")) and session_id:
@@ -307,29 +323,41 @@ def load_run_detail(run_id: str) -> Optional[Dict[str, Any]]:
     run_dir = get_runs_dir() / run_id
     if not run_dir.is_dir():
         return None
-    summary = load_run_summary(run_dir)
-    if not summary:
+    meta = read_meta(run_dir)
+    if meta is None:
         return None
+    parsed = parse_events_file(run_dir / "events.jsonl")
+    summary = load_run_summary(run_dir, meta, parsed)
 
     prompt_path = run_dir / "prompt.md"
-    out_path = run_dir / "output.txt"
+    out_path = Path(meta.get("output_file") or run_dir / "output.txt")
+    if not out_path.is_file():
+        out_path = run_dir / "output.txt"
     stderr_path = run_dir / "stderr.log"
     diff_patch_path = run_dir / "diff.patch"
     diff_stat_path = run_dir / "diff.stat"
 
-    parsed = parse_events_file(run_dir / "events.jsonl")
     summary["prompt"] = prompt_path.read_text(encoding="utf-8", errors="replace") if prompt_path.exists() else ""
-    summary["output"] = out_path.read_text(encoding="utf-8", errors="replace") if out_path.exists() else parsed["last_agent_message"]
+    summary["output"] = out_path.read_text(encoding="utf-8", errors="replace") if out_path.is_file() else ""
+    summary["output"] = summary["output"] or parsed["last_agent_message"]
     summary["stderr"] = stderr_path.read_text(encoding="utf-8", errors="replace")[:8000] if stderr_path.exists() else ""
     summary["events"] = parsed["events"]
     summary["files_changed"] = parsed["files_changed"]
     summary["warnings_count"] = parsed["warnings_count"]
 
-    if diff_patch_path.exists() or diff_stat_path.exists():
+    status_path = run_dir / "status.txt"
+    summary["git_status"] = ""
+    if diff_patch_path.exists() or diff_stat_path.exists() or status_path.exists():
+        if status_path.exists():
+            summary["git_status"] = status_path.read_text(encoding="utf-8", errors="replace")
         summary["diff_stat"] = diff_stat_path.read_text(encoding="utf-8", errors="replace") if diff_stat_path.exists() else ""
-        summary["diff_patch"] = diff_patch_path.read_text(encoding="utf-8", errors="replace") if diff_patch_path.exists() else ""
+        summary["diff_patch"] = ""
+        if diff_patch_path.exists():
+            with diff_patch_path.open("rb") as patch:
+                summary["diff_patch"] = format_patch(patch.read(DIFF_LIMIT + 1))
     elif summary["mode"] != "review":
         live_diff = read_live_git_diff(summary["exec_dir"])
+        summary["git_status"] = live_diff["status"]
         summary["diff_stat"] = live_diff["stat"]
         summary["diff_patch"] = live_diff["patch"]
     else:
@@ -341,17 +369,18 @@ def load_run_detail(run_id: str) -> Optional[Dict[str, Any]]:
 
 def list_runs(limit: int = 40) -> List[Dict[str, Any]]:
     runs_dir = get_runs_dir()
-    dirs = sorted(
-        [d for d in runs_dir.iterdir() if d.is_dir()],
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )[:limit]
-    result = []
-    for d in dirs:
-        s = load_run_summary(d)
-        if s:
-            result.append(s)
-    return result
+    runs = []
+    for d in runs_dir.iterdir():
+        if not RUN_ID_RE.fullmatch(d.name) or not d.is_dir():
+            continue
+        meta = read_meta(d)
+        if meta is None:
+            continue
+        started = meta.get("started_at")
+        key = time.strftime("%Y%m%d-%H%M%S", time.localtime(started)) if started else d.name
+        runs.append((key, d, meta))
+    runs.sort(reverse=True)
+    return [load_run_summary(d, meta) for _, d, meta in runs[:limit]]
 
 
 HTML_PAGE = r"""<!DOCTYPE html>
@@ -810,6 +839,7 @@ let selectedId = null;
 let activeTab = 'timeline';
 let currentDetail = null;
 let lastHash = '';
+const detailStates = new Map();
 
 function esc(s) {
   return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -837,9 +867,13 @@ function statusLabel(st) {
 function copyText(text, el) {
   if (!text) return;
   navigator.clipboard?.writeText(text);
+  if (el.copyTimer) return;
   const old = el.innerHTML;
   el.innerHTML = '已复制';
-  setTimeout(() => { el.innerHTML = old; }, 1000);
+  el.copyTimer = setTimeout(() => {
+    el.innerHTML = old;
+    el.copyTimer = null;
+  }, 1000);
 }
 
 function renderSidebar() {
@@ -850,7 +884,7 @@ function renderSidebar() {
     return;
   }
   box.innerHTML = runs.map(r => `
-    <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" onclick="selectRun('${esc(r.run_id)}', true)">
+    <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" data-run="${esc(r.run_id)}" onclick="selectRun(this.dataset.run, true)">
       <div class="run-item-top">
         <span class="dot dot-${esc(r.status)}"></span>
         <span class="run-item-title" title="${esc(r.title)}">${esc(r.title)}</span>
@@ -865,13 +899,16 @@ function renderSidebar() {
   `).join('');
 }
 
-function renderDiff(stat, patch) {
-  if (!stat && !patch) {
+function renderDiff(stat, patch, status) {
+  if (!stat && !patch && !status) {
     return '<div class="card"><div class="card-body" style="color:var(--text-muted);">当前无代码改动（只读审阅或尚未修改文件）。</div></div>';
   }
   let html = '';
+  if (status) {
+    html += `<div class="card"><div class="card-head">工作区状态 (git status --short)</div><div class="card-body"><pre>${esc(status)}</pre></div></div>`;
+  }
   if (stat) {
-    html += `<div class="card"><div class="card-head"><span>改动统计 (git diff --stat HEAD)</span></div><div class="card-body"><pre>${esc(stat)}</pre></div></div>`;
+    html += `<div class="card"><div class="card-head"><span>改动统计 (git diff --stat)</span></div><div class="card-body"><pre>${esc(stat)}</pre></div></div>`;
   }
   if (patch) {
     const lines = patch.split('\n').map(line => {
@@ -890,7 +927,7 @@ function renderTimeline(d) {
   let html = '';
   if (d.prompt) {
     html += `
-      <details class="card" open>
+      <details class="card" data-key="prompt" open>
         <summary class="card-head">
           <span>📋 主控派发任务书（点击折叠/展开）</span>
           <span style="font-weight:400;color:var(--text-muted);">${d.prompt.length} 字符</span>
@@ -921,7 +958,7 @@ function renderTimeline(d) {
       html += `
         <div class="ev">
           <span class="ev-dot ${dotCls}"></span>
-          <details class="ev-card" ${failed ? 'open' : ''}>
+          <details class="ev-card" data-key="event-${esc(e.id)}" ${failed ? 'open' : ''}>
             <summary class="ev-head">
               <span class="ev-cmd" title="${esc(e.command)}">$ ${esc(e.command)}</span>
               ${pill}
@@ -957,7 +994,7 @@ function renderTimeline(d) {
       html += `
         <div class="ev">
           <span class="ev-dot"></span>
-          <details class="ev-card">
+          <details class="ev-card" data-key="event-${esc(e.id)}">
             <summary class="ev-head" style="color:var(--text-sec);"><span>思考摘要</span></summary>
             <div class="ev-reasoning">${esc(e.text)}</div>
           </details>
@@ -996,10 +1033,14 @@ function renderMain(d) {
 
   let bodyHtml = '';
   if (activeTab === 'timeline') bodyHtml = renderTimeline(d);
-  else if (activeTab === 'diff') bodyHtml = renderDiff(d.diff_stat, d.diff_patch);
+  else if (activeTab === 'diff') bodyHtml = renderDiff(d.diff_stat, d.diff_patch, d.git_status);
   else bodyHtml = renderOutput(d);
 
   const pane = document.getElementById('mainPane');
+  if (pane.dataset.run !== d.run_id) {
+    detailStates.clear();
+    pane.dataset.run = d.run_id;
+  }
   const prevScroll = pane.querySelector('.content')?.scrollTop || 0;
 
   pane.innerHTML = `
@@ -1016,8 +1057,8 @@ function renderMain(d) {
         <span class="chip">模型 <strong>${esc(d.model)}</strong></span>
         <span class="chip">推理 <strong>${esc(d.effort)}</strong></span>
         ${d.use_worktree ? '<span class="chip">隔离 <strong>worktree</strong></span>' : ''}
-        ${d.session_id ? `<span class="chip copyable" title="点击复制 Session ID" onclick="copyText('${esc(d.session_id)}', this)">Session <strong>${esc(d.session_id.slice(0, 12))}…</strong></span>` : ''}
-        ${d.exec_dir ? `<span class="chip copyable" title="点击复制目录：${esc(d.exec_dir)}" onclick="copyText('${esc(d.exec_dir)}', this)">目录 <strong>${esc(d.exec_dir.split('/').slice(-2).join('/'))}</strong></span>` : ''}
+        ${d.session_id ? `<span class="chip copyable" title="点击复制 Session ID" data-copy="${esc(d.session_id)}" onclick="copyText(this.dataset.copy, this)">Session <strong>${esc(d.session_id.slice(0, 12))}…</strong></span>` : ''}
+        ${d.exec_dir ? `<span class="chip copyable" title="点击复制目录：${esc(d.exec_dir)}" data-copy="${esc(d.exec_dir)}" onclick="copyText(this.dataset.copy, this)">目录 <strong>${esc(d.exec_dir.split('/').slice(-2).join('/'))}</strong></span>` : ''}
       </div>
       <div class="stats-row">
         <span>开始于 <span class="stat-val">${fmtTime(d.started_at)}</span></span>
@@ -1033,6 +1074,16 @@ function renderMain(d) {
     </div>
     <div class="content" id="contentScroll">${bodyHtml}</div>
   `;
+  for (const el of pane.querySelectorAll('details')) {
+    const key = el.dataset.key;
+    if (detailStates.has(key)) el.open = detailStates.get(key);
+    let previous = el.open;
+    el.ontoggle = () => {
+      if (!el.isConnected || el.open === previous) return;
+      previous = el.open;
+      detailStates.set(key, el.open);
+    };
+  }
   const sc = document.getElementById('contentScroll');
   if (sc) sc.scrollTop = prevScroll;
 }
@@ -1057,8 +1108,8 @@ async function fetchDetail() {
     const res = await fetch(`/api/runs/${encodeURIComponent(selectedId)}`);
     if (!res.ok) return;
     const data = await res.json();
-    const lastEv = (data.events || []).slice(-1)[0] || {};
-    const sig = JSON.stringify([data.status, (data.events || []).length, lastEv.status, (lastEv.output || '').length, data.output?.length, data.diff_patch?.length, data.session_id, activeTab]);
+    if (data.run_id !== selectedId) return;
+    const sig = JSON.stringify({...data, elapsed_seconds: undefined});
     const force = !currentDetail || currentDetail.run_id !== data.run_id;
     currentDetail = data;
     if (force || sig !== lastHash) {
@@ -1071,6 +1122,11 @@ async function fetchDetail() {
   } catch (_) {}
 }
 
+window.addEventListener('hashchange', () => {
+  const id = new URLSearchParams(location.hash.slice(1)).get('run');
+  if (id && id !== selectedId) selectRun(id, false);
+});
+
 async function poll() {
   if (document.visibilityState === 'hidden') {
     setTimeout(poll, 2500);
@@ -1079,15 +1135,18 @@ async function poll() {
   try {
     const res = await fetch('/api/runs');
     if (res.ok) {
+      const previousIds = new Set(runs.map(r => r.run_id));
       runs = await res.json();
+      const newRun = runs.find(r => r.status === 'running' && !previousIds.has(r.run_id));
       const autoFollow = document.getElementById('autoFollow').checked;
       const hashMatch = window.location.hash.match(/run=([A-Za-z0-9._-]+)/);
       if (!selectedId && hashMatch && runs.some(r => r.run_id === hashMatch[1])) {
         selectedId = hashMatch[1];
       } else if (!selectedId && runs.length) {
         selectedId = runs[0].run_id;
-      } else if (autoFollow && runs.length && runs[0].status === 'running' && runs[0].run_id !== selectedId) {
-        selectedId = runs[0].run_id;
+      } else if (autoFollow && newRun) {
+        selectedId = newRun.run_id;
+        history.replaceState(null, '', `#run=${selectedId}`);
       }
       renderSidebar();
       await fetchDetail();
@@ -1124,7 +1183,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/api/health":
-            self._send_json({"ok": True, "runs_dir": str(get_runs_dir())})
+            self._send_json({"ok": True, "plugin": PLUGIN_ID, "runs_dir": str(get_runs_dir())})
             return
         if path == "/api/runs":
             self._send_json(list_runs())
@@ -1155,7 +1214,12 @@ def health_check(host: str, port: int, timeout: float = 0.5) -> bool:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         with opener.open(url, timeout=timeout) as resp:
-            return resp.status == 200
+            if resp.status != 200:
+                return False
+            data = json.load(resp)
+            return data.get("plugin") == PLUGIN_ID or (
+                data.get("ok") is True and data.get("runs_dir") == str(get_runs_dir())
+            )
     except Exception:
         return False
 
@@ -1188,7 +1252,18 @@ def main() -> int:
     parser.add_argument("--serve", action="store_true", help="Run HTTP server in foreground")
     parser.add_argument("--ensure", action="store_true", help="Ensure background server is running")
     parser.add_argument("--resolve-cwd", default="", help="Resolve rollout cwd for a Codex session ID")
+    parser.add_argument("--export-commands", type=Path, metavar="EVENTS")
     args = parser.parse_args()
+
+    if args.export_commands:
+        for event in parse_events_file(args.export_commands)["events"]:
+            if event["kind"] == "command":
+                out = event["output"]
+                if len(out) > 1500:
+                    out = "… [earlier output omitted]\n" + out[-1500:]
+                print(f"$ {event['command']}\nexit_code={event['exit_code']}")
+                print(out, end="\n\n")
+        return 0
 
     if args.resolve_cwd:
         cwd = resolve_rollout_cwd(args.resolve_cwd)

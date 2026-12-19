@@ -44,8 +44,8 @@ flowchart LR
     User["用户"] <-->|"清晰简洁的交互"| Gemini["Gemini Neon<br/>总指挥 / 前端视觉 / 质检"]
     Gemini -->|"1. 极简任务书 + 实现红线"| Exec["Codex CLI (exec / resume)<br/>沙箱: workspace-write"]
     Gemini -->|"2. 反向事实核查"| Review["Codex CLI (review)<br/>沙箱: read-only"]
-    Exec -->|"原始日志与输出 -> /tmp"| Translator["独立翻译子窗口<br/>(轻量 Flash Subagent)"]
-    Review -->|"原始日志与输出 -> /tmp"| Translator
+    Exec -->|"原始日志与输出 -> ~/.cache"| Translator["独立翻译子窗口<br/>(轻量 Flash Subagent)"]
+    Review -->|"原始日志与输出 -> ~/.cache"| Translator
     Translator -->|"纯事实摘要 + 过度防御预警<br/>(以 git diff HEAD 为准)"| Gemini
 ```
 
@@ -56,7 +56,7 @@ flowchart LR
    * **正向执行（`exec` / `resume`）**：所有实质性的前后端代码实现、修 Bug、补单测与模块重构一律由主控下发边界清晰的任务书（不写伪代码微操，内置连续失败 2 次即停的止损线），交给 Codex 在 `workspace-write` 沙箱（`--approve-for-me`，可选 `--worktree`）中落地。
    * **反向幻觉审阅（`review` — 证伪优先 + 复查收敛）**：当主控 Agent 输出关键技术方案或直接修改核心逻辑后，调用只读模式的 Codex（`-s read-only`），要求其主动构造反例核查 API 幻觉与逻辑边界；针对已修复问题的二轮复查（`recheck`）严格收敛范围，只核对原问题关闭与直接回归，避免无限新开无关次要意见。
 2. **输出隔离与防污染**
-   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `/tmp` 临时文件，主对话窗口仅接收 6 行结构化元信息（包含实际生效的模型/档位、`EXEC_DIR` 与 `SESSION_ID`）。
+   * `run_codex.sh` 将 Codex 的过程日志与最终回复全部静默写入 `~/.cache/antigravity-codex-duo/runs/` 下的任务目录，主对话窗口仅接收精简的结构化元信息（包含 `RUN_ID`、`DASHBOARD_URL`、实际生效的模型/档位、`EXEC_DIR`、`SESSION_ID` 与产物路径）。
    * 随后由独立的轻量级 Subagent（`flash`）在 `EXEC_DIR` 中核对 `git status --short`、`git diff HEAD` 及新增文件内容，并结合 `LOG_FILE` 中的命令输出验证结果，剔除冗长表述与无关工程建议，向主窗口回传纯事实摘要及“多余防御代码预警”。
 3. **基于 `git diff` 的质检门控与会话换窗**
    * 主模型不直接采信执行器的自述报告，而是亲自核对关键改动文件与被标出的 diff 片段；若发现夹带未要求的防御分支或外围验证脚本，直接裁剪清理（改完代码后必重跑原验证命令）或通过 `--mode resume --session <SESSION_ID>` 打回精简。
@@ -78,7 +78,7 @@ flowchart LR
 | **Token 开销** | 极低（仅常驻约 15 行规则，完整手册按需加载）。 | 若宿主未做延迟加载，工具 Schema 通常常驻每轮上下文。 |
 | **运维复杂度** | 零常驻进程，直接调用官方 `codex` 二进制程序。 | 需额外维护与排查独立的 Node/Python 桥接服务。 |
 | **原生能力复用** | 直接使用官方 `exec`、`resume <SESSION_ID>`、`--approve-for-me`、`--worktree` 与只读沙箱。 | 受限于第三方封装层的更新进度与特性覆盖。 |
-| **上下文隔离** | 原始输出落盘 `/tmp`，经独立子窗口过滤后再进入主上下文。 | 工具返回值通常直接注入主对话上下文。 |
+| **上下文隔离** | 原始输出落盘 `~/.cache/antigravity-codex-duo/runs/`，经独立子窗口过滤后再进入主上下文。 | 工具返回值通常直接注入主对话上下文。 |
 
 ---
 
