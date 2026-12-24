@@ -434,17 +434,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <title>Antigravity × Codex Duo — 实时看板</title>
 <style>
   :root {
-    --bg: #F8F9FA;
+    --bg: #F7F7F5;
     --surface: #FFFFFF;
-    --surface-subtle: #F3F4F6;
-    --border: #E5E7EB;
-    --border-strong: #D1D5DB;
-    --text: #111827;
-    --text-sec: #4B5563;
-    --text-muted: #9CA3AF;
-    --blue: #2563EB;
-    --blue-bg: #EFF6FF;
-    --green: #059669;
+    --surface-subtle: #F0F0EE;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.14);
+    --shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    --text: #18181B;
+    --text-sec: #52525B;
+    --text-muted: #71717A;
+    --blue: #4557B5;
+    --blue-bg: #EEF1FD;
+    --green: #087657;
     --green-bg: #ECFDF5;
     --red: #DC2626;
     --red-bg: #FEF2F2;
@@ -458,6 +459,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: var(--sans);
+    font-variant-numeric: tabular-nums;
     background: var(--bg);
     color: var(--text);
     font-size: 14px;
@@ -468,9 +470,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   /* Sidebar */
   .sidebar {
-    width: 288px;
+    width: 304px;
     min-width: 240px;
-    background: var(--surface);
+    background: #FAFAF9;
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
@@ -483,16 +485,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .brand-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .brand-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
     font-size: 15px;
     font-weight: 650;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
     color: var(--text);
   }
   .live-pill {
+    margin-left: auto;
+    border: 1px solid rgba(8, 118, 87, .1);
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -517,24 +524,47 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-size: 12px;
     color: var(--text-sec);
   }
-  .run-filters { gap: 3px; justify-content: flex-start; flex-wrap: wrap; }
+  .run-filters { gap: 6px; flex-wrap: wrap; margin: 16px 0 12px; }
+  .segments {
+    display: flex;
+    flex: 1;
+    padding: 3px;
+    background: var(--surface-subtle);
+    border-radius: 9px;
+  }
   .run-filters button {
     font: inherit;
+    flex: 1;
+    white-space: nowrap;
     color: var(--text-sec);
-    background: var(--surface);
-    border: 1px solid var(--border);
+    background: transparent;
+    border: 0;
     border-radius: 6px;
     padding: 4px 5px;
     cursor: pointer;
   }
   .run-filters button[aria-pressed="true"] {
-    color: var(--blue);
-    background: var(--blue-bg);
-    border-color: var(--blue-bg);
+    color: var(--text);
+    background: var(--surface);
+    box-shadow: var(--shadow), 0 0 0 1px var(--border);
   }
   .run-filters button:disabled { opacity: .5; cursor: default; }
-  #cleanup { margin-left: auto; font-size: 11px; padding: 3px 4px; }
-  .run-day { padding: 10px 12px 6px; font-size: 12px; color: var(--text-sec); }
+  #cleanup { flex: none; margin-left: auto; font-size: 11px; color: var(--text-muted); }
+  #cleanup:hover { color: var(--text); background: var(--surface-subtle); }
+  #todayUsage:not(:empty) {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    font-size: 12px;
+  }
+  .usage-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+  .usage-row + .usage-row { margin-top: 5px; color: var(--text-sec); }
+  .meter { height: 3px; margin-top: 8px; background: var(--surface-subtle); border-radius: 3px; overflow: hidden; }
+  .meter span { display: block; height: 100%; background: #739B90; }
+  .run-day { padding: 14px 12px 6px; font-size: 11px; font-weight: 550; color: var(--text-muted); }
   .toggle-label {
     display: inline-flex;
     align-items: center;
@@ -555,10 +585,20 @@ HTML_PAGE = r"""<!DOCTYPE html>
     margin-bottom: 4px;
     transition: background 0.12s, border-color 0.12s;
   }
-  .run-item:hover { background: var(--bg); }
+  .run-item:hover { background: var(--surface-subtle); }
   .run-item.active {
-    background: var(--blue-bg);
-    border-color: #BFDBFE;
+    position: relative;
+    background: var(--surface);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow);
+  }
+  .run-item.active::before {
+    content: "";
+    position: absolute;
+    inset: 12px auto 12px -1px;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--blue);
   }
   .run-item-top {
     display: flex;
@@ -596,6 +636,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--text-muted);
     padding-left: 15px;
   }
+  .run-item-meta span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .run-item-meta span:last-child { margin-left: auto; white-space: nowrap; }
   .badge {
     display: inline-flex;
     align-items: center;
@@ -630,7 +672,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 32px;
     text-align: center;
   }
-  .empty-state h2 { font-size: 16px; color: var(--text); margin-bottom: 6px; }
+  .empty-state svg { margin-bottom: 14px; }
+  .empty-state h2 { font-size: 16px; letter-spacing: -0.02em; color: var(--text); margin-bottom: 6px; }
   .empty-state p { font-size: 13px; max-width: 420px; color: var(--text-muted); }
 
   .header {
@@ -647,7 +690,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .header-title {
     font-size: 17px;
     font-weight: 650;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
     color: var(--text);
   }
   .header-status {
@@ -675,6 +719,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-size: 12px;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -707,10 +754,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--text-sec);
     cursor: pointer;
     border-bottom: 2px solid transparent;
-    transition: color 0.12s, border-color 0.12s;
+    transition: color .18s ease, border-color .18s ease;
   }
   .tab:hover { color: var(--text); }
   .tab.active { color: var(--blue); border-bottom-color: var(--blue); }
+  .tab-count { background: var(--surface-subtle); border-radius: 10px; padding: 1px 6px; font-size: 11px; }
+  .tab.active .tab-count { background: var(--blue-bg); }
 
   .content {
     flex: 1;
@@ -721,7 +770,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 10px;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.025);
+    box-shadow: var(--shadow);
     margin-bottom: 14px;
     overflow: hidden;
   }
@@ -737,17 +786,40 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--text-sec);
   }
   .card-body { padding: 12px 14px; }
-  .report { background: var(--surface-subtle); padding: 12px 14px; border-radius: 8px; overflow-wrap: anywhere; }
+  .report { padding: 4px; overflow-wrap: anywhere; font-size: 13px; }
+  .report .badge, .header-status .badge { border-radius: 999px; padding: 2px 9px; }
+  .report p { margin-top: 10px; font-size: 14px; line-height: 1.75; }
   .report p, .report li { white-space: pre-wrap; }
-  .report h4, .report details { margin-top: 12px; }
+  .report h4 { margin: 18px 0 6px; font-size: 12px; color: var(--text-sec); }
   .report ul { padding-left: 18px; }
-  .report summary { color: var(--text-sec); text-decoration: underline; }
+  .report .files, .report .commands { list-style: none; padding: 0; font: 12px/1.6 var(--mono); }
+  .report .files { display: flex; flex-wrap: wrap; gap: 6px; }
+  .files li { padding: 3px 7px; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; }
+  .commands li { display: flex; gap: 10px; padding: 6px 0; }
+  .commands li::before { content: "$"; color: var(--text-muted); }
+  .commands li + li { border-top: 1px solid var(--border); }
+  .report details { margin-top: 18px; border-top: 1px solid var(--border); }
+  .report summary { padding-top: 12px; color: var(--text-sec); font-size: 12px; }
+  .report pre { margin-top: 10px; padding: 12px; background: var(--bg); border-radius: 6px; }
   details > summary {
+    display: flex;
+    align-items: center;
+    gap: 9px;
     list-style: none;
     cursor: pointer;
     user-select: none;
   }
   details > summary::-webkit-details-marker { display: none; }
+  details > summary::before {
+    content: "";
+    flex: none;
+    border: 4px solid transparent;
+    border-right: 0;
+    border-left: 6px solid var(--text-muted);
+    transition: transform .15s ease;
+  }
+  details[open] > summary::before { transform: rotate(90deg); }
+  summary.card-head > :first-child, summary.ev-head > :first-child { flex: 1; }
   pre {
     font-family: var(--mono);
     font-size: 12px;
@@ -765,7 +837,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     left: 6px;
     top: 8px;
     bottom: 8px;
-    width: 1.5px;
+    width: 1px;
     background: var(--border);
   }
   .ev {
@@ -791,6 +863,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .ev-dot.err { background: var(--red); }
 
   .ev-card {
+    box-shadow: var(--shadow);
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 9px;
@@ -862,15 +935,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
   /* Diff viewer */
   .diff-line { font-family: var(--mono); font-size: 12px; padding: 1px 10px; white-space: pre-wrap; word-break: break-all; }
-  .diff-add { background: #ECFDF5; color: #065F46; }
-  .diff-del { background: #FEF2F2; color: #991B1B; }
-  .diff-hunk { background: #EFF6FF; color: #1D4ED8; font-weight: 600; padding-top: 4px; padding-bottom: 4px; }
-  .diff-file { background: var(--surface-subtle); color: var(--text); font-weight: 650; padding: 6px 10px; border-top: 1px solid var(--border); }
+  .diff-add { background: #E2F6E9; color: #125537; box-shadow: inset 2px 0 #65B58A; }
+  .diff-del { background: #FDE8E7; color: #882D32; box-shadow: inset 2px 0 #DA8585; }
+  .diff-hunk { background: var(--blue-bg); color: var(--blue); padding: 4px 10px; }
+  .diff-file { background: var(--surface-subtle); font-weight: 600; padding: 9px 10px; border-block: 1px solid var(--border); }
 
   .muted-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
   @media (max-width: 760px) {
     .sidebar { width: 200px; min-width: 180px; }
+    .brand { padding: 12px; }
+    .tabs { gap: 10px; flex-wrap: wrap; }
     .header, .content { padding-left: 14px; padding-right: 14px; }
+  }
+  @media (max-width: 560px) {
+    body { flex-direction: column; overflow: auto; }
+    .sidebar { width: 100%; height: auto; flex: none; border-bottom: 1px solid var(--border); }
+    .runs-list { max-height: 24vh; }
+    .main { flex: none; height: 100vh; }
   }
 </style>
 </head>
@@ -878,13 +959,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-row">
-        <span class="brand-title">Antigravity × Codex</span>
+        <span class="brand-title">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <g id="duo-mark">
+              <circle cx="4.5" cy="10.5" r="4" fill="currentColor"/>
+              <circle cx="11.5" cy="5.5" r="4" fill="var(--blue)"/>
+            </g>
+          </svg>
+          Antigravity × Codex
+        </span>
         <span class="live-pill" id="connPill"><span class="live-dot"></span>Live</span>
       </div>
       <div class="brand-sub run-filters">
-        <button id="convView" aria-pressed="false" disabled onclick="setView('conv')">本对话</button>
-        <button id="todayView" aria-pressed="true" onclick="setView('today')">今天</button>
-        <button id="allView" aria-pressed="false" onclick="setView('all')">全部</button>
+        <div class="segments">
+          <button id="convView" aria-pressed="false" disabled onclick="setView('conv')">本对话</button>
+          <button id="todayView" aria-pressed="true" onclick="setView('today')">今天</button>
+          <button id="allView" aria-pressed="false" onclick="setView('all')">全部</button>
+        </div>
         <button id="cleanup" hidden onclick="cleanupHistory()">清理历史</button>
       </div>
       <div class="brand-sub">
@@ -894,15 +985,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span>自动追踪最新</span>
         </label>
       </div>
-      <div id="todayUsage" class="brand-sub"></div>
+      <div id="todayUsage"></div>
     </div>
     <div class="runs-list" id="runsList"></div>
   </aside>
 
   <main class="main" id="mainPane">
     <div class="empty-state">
-      <h2>等待 Codex 任务派发</h2>
-      <p>当主控 Agent 调用 antigravity-codex-duo 派发任务时，这里会实时展示任务书、每一步命令与文件改动、Token 统计和真实 git diff。</p>
+      <svg width="32" height="32" viewBox="0 0 16 16" aria-hidden="true"><use href="#duo-mark"/></svg>
+      <h2>等待 Codex 任务</h2>
+      <p>任务开始后，这里会显示执行进度和代码变更。</p>
     </div>
   </main>
 
@@ -990,9 +1082,17 @@ function renderSidebar() {
     cached += r.usage.cached_input_tokens || 0;
   }
   const hitRate = input ? Math.round(cached * 100 / input) + '%' : '暂无';
-  document.getElementById('todayUsage').textContent = input || output
-    ? `${view === 'conv' ? '本对话' : '今日'} Token 输入 ${input.toLocaleString()} · 输出 ${output.toLocaleString()} · 缓存命中率 ${hitRate}`
-    : '';
+  document.getElementById('todayUsage').innerHTML = input || output ? `
+    <div class="usage-row">
+      <strong>${view === 'conv' ? '本对话' : '今日'} Token</strong>
+      <span>缓存命中率 ${hitRate}</span>
+    </div>
+    <div class="usage-row">
+      <span>输入 <b class="stat-val">${input.toLocaleString()}</b></span>
+      <span>输出 <b class="stat-val">${output.toLocaleString()}</b></span>
+    </div>
+    ${input ? `<div class="meter"><span style="width:${hitRate}"></span></div>` : ''}
+  ` : '';
   const scope = {conv: '本对话', today: '今天', all: '共'}[view];
   document.getElementById('runCount').textContent = `${scope} ${visible.length} 个`;
   const box = document.getElementById('runsList');
@@ -1015,7 +1115,6 @@ function renderSidebar() {
       <div class="run-item-meta">
         <span class="badge badge-${esc(r.mode)}">${esc(r.mode)}</span>
         <span>${esc(r.model)}</span>
-        <span>·</span>
         <span>${fmtDur(r.elapsed_seconds)}</span>
       </div>
     </div>
@@ -1065,7 +1164,7 @@ function renderTimeline(d) {
     html += `
       <details class="card" data-key="prompt" open>
         <summary class="card-head">
-          <span>📋 主控派发任务书（点击折叠/展开）</span>
+          <span>主控派发任务书</span>
           <span style="font-weight:400;color:var(--text-muted);">${d.prompt.length} 字符</span>
         </summary>
         <div class="card-body"><pre>${esc(d.prompt)}</pre></div>
@@ -1160,18 +1259,19 @@ function renderReport(output) {
   }
   if (!report || typeof report !== 'object' || !('status' in report && 'summary' in report)) return raw;
 
-  function section(title, items) {
+  function section(title, items, style = '') {
     const heading = `<h4>${title}</h4>`;
-    if (!Array.isArray(items) || !items.length) return heading + '无';
-    return heading + `<ul>${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul>`;
+    if (!Array.isArray(items) || !items.length) return heading + '<span class="muted-note">无</span>';
+    return heading + `<ul class="${style}">${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul>`;
   }
+  const tone = report.status === 'completed' ? 'ok' : report.status === 'failed' ? 'failed' : 'neutral';
   return `<div class="report">
-    <strong>状态 · ${esc(report.status)}</strong>
+    <strong class="badge badge-${tone}">${esc(report.status)}</strong>
     <p>${esc(report.summary)}</p>
-    ${section('改动文件', report.files_changed)}
-    ${section('已跑命令', report.commands_run)}
+    ${section('改动文件', report.files_changed, 'files')}
+    ${section('已跑命令', report.commands_run, 'commands')}
     ${section('待关注问题', report.open_issues)}
-    <details data-key="raw-output-json"><summary>原始 JSON</summary>${raw}</details>
+    <details data-key="raw-output-json"><summary>查看原始 JSON</summary>${raw}</details>
   </div>`;
 }
 
@@ -1223,13 +1323,11 @@ function renderMain(d) {
       </div>
       <div class="stats-row">
         <span>开始于 <span class="stat-val">${fmtTime(d.started_at)}</span></span>
-        <span>命令 <span class="stat-val">${d.commands_count || 0}</span></span>
-        <span>改动文件 <span class="stat-val">${(d.files_changed || []).length}</span></span>
         ${tokenHtml}
       </div>
       <div class="tabs">
-        <div class="tab ${activeTab === 'timeline' ? 'active' : ''}" onclick="switchTab('timeline')">实时轨迹</div>
-        <div class="tab ${activeTab === 'diff' ? 'active' : ''}" onclick="switchTab('diff')">代码变更 (Diff)</div>
+        <div class="tab ${activeTab === 'timeline' ? 'active' : ''}" onclick="switchTab('timeline')">实时轨迹 <span class="tab-count" title="命令数">${d.commands_count || 0}</span></div>
+        <div class="tab ${activeTab === 'diff' ? 'active' : ''}" onclick="switchTab('diff')">代码变更 (Diff) <span class="tab-count" title="改动文件数">${(d.files_changed || []).length}</span></div>
         <div class="tab ${activeTab === 'output' ? 'active' : ''}" onclick="switchTab('output')">最终输出</div>
       </div>
     </div>

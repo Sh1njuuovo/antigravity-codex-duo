@@ -86,6 +86,20 @@ fi
 EFFECTIVE_MODEL="${MODEL:-${CFG_MODEL:-<codex-default>}}"
 EFFECTIVE_EFFORT="${EFFORT:-${CFG_EFFORT:-<codex-default>}}"
 
+if [[ -z "$CONVERSATION_ID" && -n "${ANTIGRAVITY_SOURCE_METADATA:-}" ]] && command -v python3 >/dev/null 2>&1; then
+  CONVERSATION_ID="$(python3 - <<'PY'
+import json, os
+try:
+    source = json.loads(os.environ["ANTIGRAVITY_SOURCE_METADATA"])
+    conversation_id = source.get("conversationId") or source.get("tool", {}).get("conversationId", "")
+    if isinstance(conversation_id, str):
+        print(conversation_id)
+except (json.JSONDecodeError, AttributeError):
+    pass
+PY
+)"
+fi
+
 if [[ "$MODE" == "ui" ]]; then
   if ! command -v python3 >/dev/null 2>&1; then
     echo "STATUS=failed"
@@ -98,7 +112,7 @@ if [[ "$MODE" == "ui" ]]; then
     exit 1
   fi
   echo "STATUS=ok"
-  echo "DASHBOARD_URL=${URL}"
+  echo "DASHBOARD_URL=${URL}${CONVERSATION_ID:+/#conv=${CONVERSATION_ID}}"
   exit 0
 fi
 
@@ -180,16 +194,8 @@ write_meta() {
   local sid="$5"
   if command -v python3 >/dev/null 2>&1; then
     python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" "$CONVERSATION_ID" <<'PY'
-import json, os, sys
+import json, sys
 path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file, conversation_id = sys.argv[1:]
-if not conversation_id:
-    try:
-        source = json.loads(os.environ.get("ANTIGRAVITY_SOURCE_METADATA", "{}"))
-        conversation_id = source.get("conversationId") or source.get("tool", {}).get("conversationId", "")
-        if not isinstance(conversation_id, str):
-            conversation_id = ""
-    except (json.JSONDecodeError, AttributeError):
-        conversation_id = ""
 data = {
     "status": st,
     "exit_code": int(rc) if rc != "" else None,

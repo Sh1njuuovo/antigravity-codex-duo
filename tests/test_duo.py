@@ -240,12 +240,17 @@ cat "$HOME/event"
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                base = f"http://127.0.0.1:{server.server_port}/api"
+                url = f"http://127.0.0.1:{server.server_port}"
+                base = url + "/api"
                 with opener.open(base + "/health", timeout=3) as response:
                     health = json.load(response)
                 self.assertTrue(health["ok"])
                 self.assertEqual(health["plugin"], dashboard.PLUGIN_ID)
                 self.assertEqual(health["runs_dir"], str(self.runs))
+                with patch.dict(os.environ, CODEX_DUO_PORT=str(server.server_port)):
+                    self.assertIn(f"DASHBOARD_URL={url}", self.run_duo("--mode", "ui").splitlines())
+                    os.environ["CODEX_DUO_CONVERSATION_ID"] = "conv-1"
+                    self.assertIn(f"DASHBOARD_URL={url}/#conv=conv-1", self.run_duo("--mode", "ui").splitlines())
                 with opener.open(base + "/runs", timeout=3) as response:
                     self.assertEqual(json.load(response)[0]["conversation_id"], "conv-1")
                 with opener.open(base + "/runs/test-run", timeout=3) as response:
