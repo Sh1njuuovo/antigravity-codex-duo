@@ -197,7 +197,7 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 
 ```text
 antigravity-codex-duo/
-├── .github/workflows/test.yml                     # CI：Bash 语法 + 纯标准库 unittest（Linux & macOS）
+├── .github/workflows/test.yml                     # CI：Bash/Node 语法 + 纯标准库 unittest
 ├── plugin.json                                    # Antigravity 插件元数据
 ├── README.md                                      # 英文文档
 ├── README.zh-CN.md                                # 中文文档

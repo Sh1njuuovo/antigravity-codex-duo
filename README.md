@@ -197,7 +197,7 @@ Supported flags & environment variables:
 
 ```text
 antigravity-codex-duo/
-├── .github/workflows/test.yml                     # CI: bash syntax + stdlib unittest (Linux & macOS)
+├── .github/workflows/test.yml                     # CI: bash/node syntax + stdlib unittest
 ├── plugin.json                                    # Antigravity plugin manifest
 ├── README.md                                      # Documentation (English)
 ├── README.zh-CN.md                                # Documentation (Simplified Chinese)
