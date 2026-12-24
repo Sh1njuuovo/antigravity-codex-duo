@@ -22,7 +22,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = int(os.environ.get("CODEX_DUO_PORT", "8765"))
@@ -1010,11 +1010,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .tabs { gap: 10px; flex-wrap: wrap; }
     .header, .content { padding-left: 14px; padding-right: 14px; }
   }
-  @media (max-width: 560px) {
-    body { flex-direction: column; overflow: auto; }
-    .sidebar { width: 100%; height: auto; flex: none; border-bottom: 1px solid var(--border); }
-    .runs-list { max-height: 24vh; }
-    .main { flex: none; height: 100vh; }
+  @media (max-width: 680px) {
+    body { flex-direction: column; height: auto; overflow: auto; }
+    .sidebar, .main { width: 100%; min-width: 0; height: auto; flex: none; }
+    .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+    .brand { padding: 8px 12px; }
+    #todayUsage:not(:empty) { margin-top: 6px; padding: 6px 10px; }
+    .usage-row, .meter { margin-top: 4px; }
+    .usage-row span { display: flex; align-items: baseline; gap: 5px; }
+    .usage-row span:last-child { justify-content: flex-end; }
+    .run-filters { margin: 8px 0 0; }
+    .runs-list { flex: none; max-height: min(26vh, 220px); padding: 4px; }
+    .run-day, .run-item { padding: 6px 8px; margin-bottom: 0; }
+    .main, .content { overflow: visible; }
+    .header { padding: 12px 12px 0; }
+    .header-top { flex-wrap: wrap; }
+    .content { flex: none; padding: 12px; }
   }
 </style>
 </head>
@@ -1510,7 +1521,7 @@ function switchTab(tab) {
 async function fetchDetail() {
   if (!selectedId) return;
   try {
-    const res = await fetch(`/api/runs/${encodeURIComponent(selectedId)}`);
+    const res = await fetch(`/api/run?id=${encodeURIComponent(selectedId)}`);
     if (!res.ok) return;
     const data = await res.json();
     if (data.run_id !== selectedId) return;
@@ -1530,7 +1541,7 @@ async function fetchDetail() {
 function openHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const run = runs.find(r => r.run_id === params.get('run'));
-  const conv = params.get('conv');
+  const conv = params.get('conv') ?? (initialLoad && !params.has('run') && window.__DUO_HOST_CONV__);
   if (conv) {
     activeConvId = conv;
     view = 'conv';
@@ -1626,8 +1637,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path == "/api/runs":
             self._send_json(list_runs(None) if parsed.query == "all=1" else list_runs())
             return
-        if path.startswith("/api/runs/"):
-            run_id = path[len("/api/runs/"):]
+        if path == "/api/run" or path.startswith("/api/runs/"):
+            if path == "/api/run":
+                run_id = parse_qs(parsed.query).get("id", [""])[0]
+            else:
+                run_id = path[len("/api/runs/"):]
             detail = load_run_detail(run_id)
             if detail is None:
                 self._send_json({"error": "not found"}, code=404)

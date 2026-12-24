@@ -61,7 +61,7 @@ A third, often overlooked issue is **in-context tone contagion**: piping raw, ve
 
 * **Dual Anti-Contamination**: `exec` / `resume` locks Codex's final output to a minimal 5-field JSON schema (`--output-schema report.schema.json`), while full logs stay under `~/.cache/antigravity-codex-duo/runs/` and pass through an isolated lightweight (`flash`) subagent before entering your main chat.
 * **Bidirectional Collaboration**: Lead handles planning, docs, visual alignment, and micro-edits; Codex handles substantive coding (`exec` / `resume`, optional `--worktree`) and read-only falsification-first audits (`review` + convergent `recheck`).
-* **Calm Local Live Workbench (`127.0.0.1:8765`)**: Pure Python 3 stdlib, auto-started on dispatch. Features **`Current Chat` / `Today` / `All`** segmented isolation (parallel conversations never hijack your active tab), light/dark theme toggle, tiered timeline, PR-style per-file diff cards with dual line numbers, structured output card, one-click history cleanup, and 7-day auto-retention.
+* **Native Antigravity Side Pane + Local Workbench (`127.0.0.1:8765`)**: Pure Python 3 stdlib + a zero-dependency Node sidecar (`sidecars/dashboard/`, **zero MCP**) so you can view runs either right inside Antigravity's native side pane (`Codex Duo`) or in a browser. Features **`Current Chat` / `Today` / `All`** segmented isolation (auto-locked to the active conversation in the side pane), light/dark theme toggle, tiered timeline, PR-style per-file diff cards with dual line numbers, structured output card, optional compact inline chat delivery cards (`<agent-embed>`), one-click history cleanup, and 7-day auto-retention.
 * **API Relay & Model-Agnostic Friendly**: Never hardcodes model versions (inherits `~/.codex/config.toml`), works cleanly with both official accounts and third-party API relays (no 5h/7d official quota API required; tracks per-conversation and daily **Token & Prompt Cache Hit Rate** directly; includes `--no-schema` opt-out).
 
 ---
@@ -208,6 +208,10 @@ antigravity-codex-duo/
 │   └── test_duo.py                                # Zero-dependency offline unittest suite
 ├── rules/
 │   └── AGENTS.md                                  # Lightweight always-on routing & quality rules
+├── sidecars/
+│   └── dashboard/
+│       ├── sidecar.json                           # Zero-MCP Antigravity native side-pane manifest
+│       └── main.mjs                               # Thin Node sidecar proxy (reuses dashboard.py)
 └── skills/
     └── antigravity-codex-duo/
         ├── SKILL.md                               # On-demand orchestration playbook

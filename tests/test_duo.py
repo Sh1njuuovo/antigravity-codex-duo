@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import time
 import unittest
 from datetime import date, datetime
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, build_opener
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/antigravity-codex-duo/scripts"
@@ -228,6 +230,21 @@ cat "$HOME/event"
         self.assertFalse(recent.exists())
         self.assertTrue(active.exists())
 
+    def test_dashboard_sidecar(self):
+        sidecar = SCRIPTS.parents[2] / "sidecars/dashboard"
+        config = json.loads((sidecar / "sidecar.json").read_text())
+        self.assertEqual(config["command"], "node")
+        self.assertEqual(config["args"], ["main.mjs"])
+        self.assertEqual(config["restart_policy"], "always")
+        self.assertEqual(config["display_name"], "Codex Duo")
+        self.assertTrue(config["description"].strip())
+        self.assertIs(config["has_web_ui"], True)
+        self.assertEqual(config["ui_config"]["views"], [{
+            "path": "/", "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE", "title": "Codex Duo",
+        }])
+        if shutil.which("node"):
+            subprocess.run(["node", "--check", sidecar / "main.mjs"], check=True)
+
     def test_http(self):
         run = self.runs / "test-run"
         run.mkdir(parents=True)
@@ -257,6 +274,13 @@ cat "$HOME/event"
                     detail = json.load(response)
                 self.assertEqual(detail["run_id"], run.name)
                 self.assertEqual(detail["output"], "review result")
+                with opener.open(base + "/run?id=test-run", timeout=3) as response:
+                    self.assertEqual(json.load(response), detail)
+                for run_id in ("..%2Ftest-run", "missing"):
+                    with self.subTest(run_id=run_id):
+                        with self.assertRaises(HTTPError) as error:
+                            opener.open(base + "/run?id=" + run_id, timeout=3)
+                        self.assertEqual(error.exception.code, 404)
                 midnight = int(datetime.combine(date.today(), datetime.min.time()).timestamp())
                 old = self.make_run("old", midnight - 1)
                 self.assertEqual(dashboard.load_run_summary(old)["conversation_id"], "")

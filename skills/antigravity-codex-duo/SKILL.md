@@ -64,7 +64,7 @@ description: >-
 
 ### 模式 A：正向执行（写代码 / 重构 / 修 Bug）
 
-使用 `run_command`（建议 `WaitMsBeforeAsync=3000`）启动脚本；脚本会在 0.2 秒内自动拉起本地实时看板（默认 `http://127.0.0.1:8765`）并打印 `DASHBOARD_URL`。若任务转入后台，主控立刻把该链接发给用户以便实时围观，然后等待完成通知（不要轮询）：
+使用 `run_command`（建议 `WaitMsBeforeAsync=3000`）启动脚本；脚本会在 0.2 秒内自动拉起本地实时看板（默认 `http://127.0.0.1:8765`）并打印 `DASHBOARD_URL`。若任务转入后台，主控立刻把该链接发给用户以便实时围观（如 Antigravity 原生侧边栏面板已运行，也可附带 `[Codex Duo](sidecar://antigravity-codex-duo/dashboard/)` 一键在侧边栏打开），然后等待完成通知（不要轮询）：
 
 ```bash
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
@@ -141,4 +141,5 @@ description: >-
    - 若是只读查错发现了真实漏洞，由主控修正方案或代码。
    - **修改后必须重验**：只要主控在验收阶段直接改动了代码，必须重新运行任务书中的原验证命令，确认针对最终版本通过后再汇报。
 2. 确认干净可用后，用简洁直白的大白话向用户汇报：**改了什么、验证结果、还有没有需要注意的点**。
+   - **可选内联交付卡片**：对于实质性的多文件实现或重要重构，在支持 `generative_ui` 的 Antigravity 对话中，可将本次验收摘要写成一张紧凑的无外框内联 HTML 卡片（透明融底、自适应浅/深主题、高度控制在 260px 以内，展示状态、模型与耗时、改动文件、验证结果及本轮 Token/缓存命中率），通过 `<agent-embed>` 随文字一起呈现；简单小改或纯问答无需画卡片，避免喧宾夺主。
 3. 若本对话已结束一个大阶段，或累计派单达 5–6 次，顺手提醒用户用 `/compact` 压缩或开新对话保持主控清晰度。

@@ -61,7 +61,7 @@
 
 * **双重防语言污染**：编码模式默认用官方 `--output-schema`（`report.schema.json`）从源头把 Codex 最终回复锁死在 5 个结构化字段内；全量过程日志静默落盘 `~/.cache/antigravity-codex-duo/runs/`，再经独立轻量小窗口（`flash`）对照真实 `git diff` 脱水改写成大白话，主对话保持干净清爽。
 * **双向互补与只读挑错**：思考把关、文档撰写、视觉对齐与微改动归主控；实质前后端编码、修 Bug、单测与重构归 Codex（`exec` / `resume`，可选 `--worktree`）；关键方案还能切 `-s read-only` 跑**证伪优先**的反向挑错与二轮 `recheck` 收敛。
-* **克制耐看的本地实时工作台（`127.0.0.1:8765`）**：纯 Python 3 标准库实现，派单自动拉起。支持 **`本对话` / `今天` / `全部`** 三档隔离（多对话并行不串台）、浅/深双主题切换、轻重分层时间线、带双栏行号与增删计数的独立文件 Diff 卡片、结构化结果卡片、一键「清理历史」与默认 7 天自动过期清理。
+* **原生 Antigravity 侧边栏面板 + 本地实时工作台（`127.0.0.1:8765`）**：纯 Python 3 标准库 + 轻量零依赖 Sidecar 转发（`sidecars/dashboard/`，**依然零 MCP**），既可直接在 Antigravity 侧边栏打开 `Codex Duo` 面板（自动锁定当前对话），也可在浏览器独立打开。支持 **`本对话` / `今天` / `全部`** 三档隔离、浅/深双主题切换、轻重分层时间线、带双栏行号与增删计数的独立文件 Diff 卡片、结构化结果卡片、可选聊天内联交付卡片（`<agent-embed>`）、一键「清理历史」与默认 7 天自动过期清理。
 * **天然友好中转站与任意模型**：绝不写死模型（自动继承 `~/.codex/config.toml`）；不依赖官方 5h/7d 额度接口，直接按事件流实时汇总**本对话 / 今日 Token 消耗与 Prompt 缓存命中率**；对不兼容 Structured Outputs 的中转站也提供 `--no-schema` 一键关闭。
 
 ---
@@ -208,6 +208,10 @@ antigravity-codex-duo/
 │   └── test_duo.py                                # 零依赖离线 unittest 回归测试
 ├── rules/
 │   └── AGENTS.md                                  # 轻量常驻规则（路由、档位确认、防污染、diff 质检）
+├── sidecars/
+│   └── dashboard/
+│       ├── sidecar.json                           # 零 MCP 的 Antigravity 原生侧边栏面板声明
+│       └── main.mjs                               # 轻量 Node 侧边栏代理（直接复用 dashboard.py）
 └── skills/
     └── antigravity-codex-duo/
         ├── SKILL.md                               # 按需加载的完整协作手册
