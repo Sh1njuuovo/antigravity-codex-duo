@@ -22,8 +22,11 @@
 </p>
 
 <details>
-<summary>Preview: Structured 5-field report card (<code>--output-schema</code>)</summary>
+<summary>Preview: Dark mode PR-style Diff viewer &amp; Structured 5-field report card</summary>
 <br />
+<p align="center">
+  <img src="./docs/assets/dashboard-diff-dark.png" alt="Dark mode per-file diff cards with dual line numbers in Antigravity Codex Duo" width="100%" />
+</p>
 <p align="center">
   <img src="./docs/assets/dashboard-output.png" alt="Structured 5-field output card in Antigravity Codex Duo dashboard" width="100%" />
 </p>
@@ -58,7 +61,7 @@ A third, often overlooked issue is **in-context tone contagion**: piping raw, ve
 
 * **Dual Anti-Contamination**: `exec` / `resume` locks Codex's final output to a minimal 5-field JSON schema (`--output-schema report.schema.json`), while full logs stay under `~/.cache/antigravity-codex-duo/runs/` and pass through an isolated lightweight (`flash`) subagent before entering your main chat.
 * **Bidirectional Collaboration**: Lead handles planning, docs, visual alignment, and micro-edits; Codex handles substantive coding (`exec` / `resume`, optional `--worktree`) and read-only falsification-first audits (`review` + convergent `recheck`).
-* **Calm Local Live Workbench (`127.0.0.1:8765`)**: Pure Python 3 stdlib, auto-started on dispatch. Features **`Current Chat` / `Today` / `All`** segmented isolation (parallel conversations never hijack your active tab), live command timeline, syntax-colored `git diff`, structured output card, one-click history cleanup, and 7-day auto-retention.
+* **Calm Local Live Workbench (`127.0.0.1:8765`)**: Pure Python 3 stdlib, auto-started on dispatch. Features **`Current Chat` / `Today` / `All`** segmented isolation (parallel conversations never hijack your active tab), light/dark theme toggle, tiered timeline, PR-style per-file diff cards with dual line numbers, structured output card, one-click history cleanup, and 7-day auto-retention.
 * **API Relay & Model-Agnostic Friendly**: Never hardcodes model versions (inherits `~/.codex/config.toml`), works cleanly with both official accounts and third-party API relays (no 5h/7d official quota API required; tracks per-conversation and daily **Token & Prompt Cache Hit Rate** directly; includes `--no-schema` opt-out).
 
 ---

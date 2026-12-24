@@ -22,8 +22,11 @@
 </p>
 
 <details>
-<summary>点击预览：<code>--output-schema</code> 5 字段结构化结果卡片</summary>
+<summary>点击预览：深色主题 PR 风格代码 Diff 卡片 &amp; 5 字段结构化结果卡片</summary>
 <br />
+<p align="center">
+  <img src="./docs/assets/dashboard-diff-dark.png" alt="Antigravity Codex Duo 深色主题双栏行号代码变更卡片" width="100%" />
+</p>
 <p align="center">
   <img src="./docs/assets/dashboard-output.png" alt="Antigravity Codex Duo 结构化最终输出卡片" width="100%" />
 </p>
@@ -58,7 +61,7 @@
 
 * **双重防语言污染**：编码模式默认用官方 `--output-schema`（`report.schema.json`）从源头把 Codex 最终回复锁死在 5 个结构化字段内；全量过程日志静默落盘 `~/.cache/antigravity-codex-duo/runs/`，再经独立轻量小窗口（`flash`）对照真实 `git diff` 脱水改写成大白话，主对话保持干净清爽。
 * **双向互补与只读挑错**：思考把关、文档撰写、视觉对齐与微改动归主控；实质前后端编码、修 Bug、单测与重构归 Codex（`exec` / `resume`，可选 `--worktree`）；关键方案还能切 `-s read-only` 跑**证伪优先**的反向挑错与二轮 `recheck` 收敛。
-* **克制耐看的本地浅色工作台（`127.0.0.1:8765`）**：纯 Python 3 标准库实现，派单自动拉起。支持 **`本对话` / `今天` / `全部`** 三档隔离（多对话并行不串台）、实时命令与文件轨迹、代码 Diff、结构化结果卡片、一键「清理历史」与默认 7 天自动过期清理。
+* **克制耐看的本地实时工作台（`127.0.0.1:8765`）**：纯 Python 3 标准库实现，派单自动拉起。支持 **`本对话` / `今天` / `全部`** 三档隔离（多对话并行不串台）、浅/深双主题切换、轻重分层时间线、带双栏行号与增删计数的独立文件 Diff 卡片、结构化结果卡片、一键「清理历史」与默认 7 天自动过期清理。
 * **天然友好中转站与任意模型**：绝不写死模型（自动继承 `~/.codex/config.toml`）；不依赖官方 5h/7d 额度接口，直接按事件流实时汇总**本对话 / 今日 Token 消耗与 Prompt 缓存命中率**；对不兼容 Structured Outputs 的中转站也提供 `--no-schema` 一键关闭。
 
 ---

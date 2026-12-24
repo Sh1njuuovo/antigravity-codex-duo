@@ -434,7 +434,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <title>Antigravity × Codex Duo — 实时看板</title>
 <style>
   :root {
-    --bg: #F7F7F5;
+    color-scheme: light;
+    --bg: #F7F7F4;
+    --sidebar: #FBFAF8;
+    --terminal: #F5F6F8;
+    --add: #E4F7EC;
+    --del: #FDEAE9;
+    --accent-line: #B7C4F2;
     --surface: #FFFFFF;
     --surface-subtle: #F0F0EE;
     --border: rgba(15, 23, 42, 0.08);
@@ -447,14 +453,41 @@ HTML_PAGE = r"""<!DOCTYPE html>
     --blue-bg: #EEF1FD;
     --green: #087657;
     --green-bg: #ECFDF5;
-    --red: #DC2626;
+    --red: #BE3038;
     --red-bg: #FEF2F2;
-    --amber: #D97706;
+    --amber: #99570A;
     --amber-bg: #FFFBEB;
     --violet: #7C3AED;
     --violet-bg: #F5F3FF;
     --mono: "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #111214;
+    --sidebar: #151619;
+    --surface: #18191C;
+    --surface-subtle: #24262B;
+    --terminal: #141519;
+    --border: #2B2D33;
+    --border-strong: #40434B;
+    --shadow: 0 1px 2px #0002;
+    --text: #EDEEF1;
+    --text-sec: #B9BDC7;
+    --text-muted: #979CA9;
+    --blue: #A5B7FF;
+    --blue-bg: #232D4B;
+    --accent-line: #526599;
+    --green: #76DBAC;
+    --green-bg: #17382E;
+    --red: #FF9A9F;
+    --red-bg: #422429;
+    --amber: #F2C17B;
+    --amber-bg: #372C1E;
+    --violet: #C9ABFF;
+    --violet-bg: #322647;
+    --add: #153328;
+    --del: #3A2026;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -472,7 +505,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .sidebar {
     width: 304px;
     min-width: 240px;
-    background: #FAFAF9;
+    background: var(--sidebar);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
@@ -499,17 +532,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .live-pill {
     margin-left: auto;
-    border: 1px solid rgba(8, 118, 87, .1);
     display: inline-flex;
     align-items: center;
     gap: 5px;
     font-size: 11px;
     font-weight: 500;
     color: var(--green);
-    background: var(--green-bg);
-    padding: 2px 8px;
-    border-radius: 999px;
   }
+  .theme-button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-sec);
+    cursor: pointer;
+  }
+  .theme-button:hover { background: var(--surface-subtle); color: var(--text); }
+  [data-theme="light"] .sun, [data-theme="dark"] .moon { display: none; }
   .live-dot {
     width: 6px;
     height: 6px;
@@ -560,10 +602,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
     box-shadow: var(--shadow);
     font-size: 12px;
   }
-  .usage-row { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
-  .usage-row + .usage-row { margin-top: 5px; color: var(--text-sec); }
-  .meter { height: 3px; margin-top: 8px; background: var(--surface-subtle); border-radius: 3px; overflow: hidden; }
-  .meter span { display: block; height: 100%; background: #739B90; }
+  .usage-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: 8px;
+    color: var(--text-muted);
+    font-size: 11px;
+  }
+  .usage-row span { display: grid; gap: 2px; }
+  .usage-row span:last-child { text-align: right; }
+  .usage-row b { color: var(--text); font-size: 14px; letter-spacing: -.025em; }
+  .usage-row span:last-child b { color: var(--green); }
+  .meter { height: 4px; margin-top: 9px; background: var(--surface-subtle); border-radius: 4px; overflow: hidden; }
+  .meter span { display: block; height: 100%; background: var(--green); border-radius: inherit; }
   .run-day { padding: 14px 12px 6px; font-size: 11px; font-weight: 550; color: var(--text-muted); }
   .toggle-label {
     display: inline-flex;
@@ -595,7 +646,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   .run-item.active::before {
     content: "";
     position: absolute;
-    inset: 12px auto 12px -1px;
+    inset: 10px auto 10px 3px;
     width: 3px;
     border-radius: 3px;
     background: var(--blue);
@@ -688,7 +739,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     gap: 16px;
   }
   .header-title {
-    font-size: 17px;
+    font-size: 20px;
     font-weight: 650;
     letter-spacing: -0.02em;
     overflow-wrap: anywhere;
@@ -704,49 +755,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
     font-family: var(--mono);
     font-size: 12.5px;
     color: var(--text-sec);
-    background: var(--surface-subtle);
-    padding: 3px 9px;
-    border-radius: 6px;
   }
-  .chips {
-    margin-top: 10px;
+  .metadata, .chips, .stats-row {
     display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    font-size: 12px;
-  }
-  .chip {
-    display: inline-flex;
     align-items: center;
-    gap: 5px;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    font-size: 12px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 2px 8px;
-    color: var(--text-sec);
-  }
-  .chip strong { color: var(--text); font-weight: 600; font-family: var(--mono); font-size: 11.5px; }
-  .chip.copyable { cursor: pointer; }
-  .chip.copyable:hover { border-color: var(--blue); color: var(--blue); }
-
-  .stats-row {
-    margin-top: 12px;
-    display: flex;
     flex-wrap: wrap;
-    gap: 18px;
+    gap: 6px 12px;
     font-size: 12px;
-    color: var(--text-sec);
+    overflow-wrap: anywhere;
   }
-  .stat-val { font-family: var(--mono); font-weight: 600; color: var(--text); }
-
-  .tabs {
-    margin-top: 14px;
-    display: flex;
-    gap: 20px;
+  .metadata { margin-top: 9px; gap: 8px 18px; }
+  .chips { gap: 6px; color: var(--text-sec); }
+  .model { font: 12px var(--mono); color: var(--text); }
+  .stats-row { color: var(--text-muted); }
+  .copyable {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
   }
+  .copyable:hover { color: var(--blue); text-decoration: underline; }
+  .copyable code { font: 11.5px var(--mono); }
+  .tabs { margin-top: 10px; display: flex; gap: 20px; }
   .tab {
     padding: 8px 2px 10px;
     font-size: 13px;
@@ -786,7 +818,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
     color: var(--text-sec);
   }
   .card-body { padding: 12px 14px; }
-  .report { padding: 4px; overflow-wrap: anywhere; font-size: 13px; }
+  .report-top { display: flex; align-items: center; justify-content: space-between; }
+  .report-top code { color: var(--text-muted); font: 12px var(--mono); }
+  .report { padding: clamp(16px, 3vw, 28px); overflow-wrap: anywhere; font-size: 13px; }
   .report .badge, .header-status .badge { border-radius: 999px; padding: 2px 9px; }
   .report p { margin-top: 10px; font-size: 14px; line-height: 1.75; }
   .report p, .report li { white-space: pre-wrap; }
@@ -877,6 +911,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
     gap: 10px;
     font-size: 12.5px;
   }
+  .quiet { background: var(--sidebar); box-shadow: none; }
+  .quiet .card-head { background: transparent; border: 0; font-weight: 500; }
+  .quiet pre { color: var(--text-sec); }
+  .message { border-left: 3px solid var(--accent-line); }
+  .message .ev-head { color: var(--blue); font-weight: 600; padding-bottom: 0; }
+  .terminal { background: var(--terminal); }
+  .terminal[open] .ev-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ev-cmd::before { content: "$ "; color: var(--green); }
   .ev-cmd {
     font-family: var(--mono);
     font-size: 12px;
@@ -888,7 +930,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   }
   .ev-out {
     border-top: 1px solid var(--border);
-    background: #FAFAFB;
+    background: var(--surface);
     padding: 10px 13px;
     max-height: 280px;
     overflow-y: auto;
@@ -904,45 +946,66 @@ HTML_PAGE = r"""<!DOCTYPE html>
     padding: 9px 13px;
     font-size: 12.5px;
     color: var(--text-sec);
-    background: #FAFAFB;
+    overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
   .ev-notice {
     padding: 8px 12px;
     font-size: 12.5px;
     border-radius: 8px;
-    border: 1px solid #FDE68A;
+    border: 1px solid var(--border);
     background: var(--amber-bg);
-    color: #92400E;
+    color: var(--amber);
   }
   .ev-error {
     padding: 9px 12px;
     font-size: 12.5px;
     border-radius: 8px;
-    border: 1px solid #FECACA;
+    border: 1px solid var(--border);
     background: var(--red-bg);
-    color: #991B1B;
+    color: var(--red);
   }
-  .file-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 13px; }
-  .file-chip {
-    font-family: var(--mono);
-    font-size: 11.5px;
-    background: var(--green-bg);
-    color: var(--green);
-    padding: 2px 8px;
-    border-radius: 5px;
+  .file-list { padding: 4px 14px 9px; }
+  .file-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    padding: 5px 0;
+    font: 12px/1.6 var(--mono);
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
   }
+  .file-row .badge { min-width: 28px; justify-content: center; flex: none; }
 
   /* Diff viewer */
-  .diff-line { font-family: var(--mono); font-size: 12px; padding: 1px 10px; white-space: pre-wrap; word-break: break-all; }
-  .diff-add { background: #E2F6E9; color: #125537; box-shadow: inset 2px 0 #65B58A; }
-  .diff-del { background: #FDE8E7; color: #882D32; box-shadow: inset 2px 0 #DA8585; }
-  .diff-hunk { background: var(--blue-bg); color: var(--blue); padding: 4px 10px; }
-  .diff-file { background: var(--surface-subtle); font-weight: 600; padding: 9px 10px; border-block: 1px solid var(--border); }
+  .diff-file .card-head { font: 550 12px/1.6 var(--mono); overflow-wrap: anywhere; }
+  .diff-file:not([open]) summary { border-bottom: 0; }
+  .diff-code { overflow-x: auto; font: 12px/1.7 var(--mono); }
+  .diff-rows { width: max-content; min-width: 100%; }
+  .diff-line {
+    display: grid;
+    grid-template-columns: 7ch 7ch 3ch auto;
+    white-space: pre;
+    padding-right: 12px;
+  }
+  .diff-line span { color: var(--text-muted); text-align: right; padding-right: 1ch; user-select: none; }
+  .diff-line .sign { color: inherit; text-align: center; padding: 0; }
+  .diff-add { background: var(--add); box-shadow: inset 2px 0 var(--green); }
+  .diff-del { background: var(--del); box-shadow: inset 2px 0 var(--red); }
+  .diff-add .sign { color: var(--green); }
+  .diff-del .sign { color: var(--red); }
+  .diff-hunk { background: var(--blue-bg); color: var(--blue); padding: 4px 12px; white-space: pre; }
+  .diff-note { padding: 6px 14px; color: var(--text-muted); font-size: 12px; }
+  .truncated { padding: 8px 14px; background: var(--amber-bg); color: var(--amber); border-radius: 8px; }
 
   .muted-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; }
   @media (max-width: 760px) {
-    .sidebar { width: 200px; min-width: 180px; }
+    .sidebar { width: 254px; min-width: 254px; }
+    .brand-title { font-size: 13px; }
+    .brand-row { gap: 4px; }
+    .usage-row b { font-size: 12px; }
+    .header-title { font-size: 17px; }
+    .header-top { gap: 8px; }
     .brand { padding: 12px; }
     .tabs { gap: 10px; flex-wrap: wrap; }
     .header, .content { padding-left: 14px; padding-right: 14px; }
@@ -969,7 +1032,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
           Antigravity × Codex
         </span>
         <span class="live-pill" id="connPill"><span class="live-dot"></span>Live</span>
+        <button class="theme-button" id="themeToggle" onclick="toggleTheme()" aria-label="切换深色主题">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path class="moon" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+            <g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          </svg>
+        </button>
       </div>
+      <div id="todayUsage"></div>
       <div class="brand-sub run-filters">
         <div class="segments">
           <button id="convView" aria-pressed="false" disabled onclick="setView('conv')">本对话</button>
@@ -985,7 +1055,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <span>自动追踪最新</span>
         </label>
       </div>
-      <div id="todayUsage"></div>
     </div>
     <div class="runs-list" id="runsList"></div>
   </aside>
@@ -999,6 +1068,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </main>
 
 <script>
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const button = document.getElementById('themeToggle');
+  button.title = theme === 'dark' ? '切换浅色主题' : '切换深色主题';
+  button.setAttribute('aria-label', button.title);
+}
+
+function toggleTheme() {
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(theme);
+  try { localStorage.setItem('duo-theme', theme); } catch {}
+}
+
+let initialTheme = 'light';
+try {
+  if (localStorage.getItem('duo-theme') === 'dark') initialTheme = 'dark';
+} catch {}
+applyTheme(initialTheme);
+
 let runs = [];
 let view = 'today';
 let activeConvId = '';
@@ -1082,14 +1170,13 @@ function renderSidebar() {
     cached += r.usage.cached_input_tokens || 0;
   }
   const hitRate = input ? Math.round(cached * 100 / input) + '%' : '暂无';
+  const compact = new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumFractionDigits: 1});
   document.getElementById('todayUsage').innerHTML = input || output ? `
+    <strong>${view === 'conv' ? '本对话' : '今日'} Token</strong>
     <div class="usage-row">
-      <strong>${view === 'conv' ? '本对话' : '今日'} Token</strong>
-      <span>缓存命中率 ${hitRate}</span>
-    </div>
-    <div class="usage-row">
-      <span>输入 <b class="stat-val">${input.toLocaleString()}</b></span>
-      <span>输出 <b class="stat-val">${output.toLocaleString()}</b></span>
+      <span title="${input.toLocaleString()}">输入<b>${compact.format(input)}</b></span>
+      <span title="${output.toLocaleString()}">输出<b>${compact.format(output)}</b></span>
+      <span>缓存命中率<b>${hitRate}</b></span>
     </div>
     ${input ? `<div class="meter"><span style="width:${hitRate}"></span></div>` : ''}
   ` : '';
@@ -1134,26 +1221,88 @@ async function cleanupHistory() {
   if (res.ok) await refreshRuns();
 }
 
+function fileRow(code, path) {
+  const tone = code.includes('D') || code.includes('U') ? 'failed'
+    : code === '??' || code.includes('A') ? 'ok'
+    : code.includes('R') ? 'review' : 'exec';
+  return `<div class="file-row"><span class="badge badge-${tone}">${esc(code)}</span>${esc(path)}</div>`;
+}
+
+function gitPath(path) {
+  if (!path.startsWith('"')) return path;
+  return path.slice(1, -1).replace(/(?:\\[0-7]{3})+|\\["\\]/g, part => {
+    if (part.length === 2) return part[1];
+    const bytes = part.slice(1).split('\\').map(octal => parseInt(octal, 8));
+    return new TextDecoder().decode(new Uint8Array(bytes));
+  });
+}
+
+function renderDiffFile(block) {
+  const [header, ...lines] = block.split('\n');
+  let path = gitPath(header.replace(/^.*? ("?b\/)/, '$1')).replace(/^b\//, '');
+  let added = 0, deleted = 0;
+  let oldLine, newLine;
+  const rows = [];
+  for (const line of lines) {
+    if (!line) continue;
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+      rows.push(`<div class="diff-hunk">${esc(line)}</div>`);
+      continue;
+    }
+    if (oldLine === undefined) {
+      if (line.startsWith('+++ ') && line !== '+++ /dev/null') {
+        path = gitPath(line.slice(4).trimEnd()).replace(/^b\//, '');
+      }
+      if (/^(index |--- |\+\+\+ |similarity index )/.test(line)) continue;
+    }
+    const sign = line[0];
+    if (oldLine === undefined || !' +-'.includes(sign)) {
+      rows.push(`<div class="diff-note">${esc(line)}</div>`);
+      continue;
+    }
+    const before = sign === '+' ? '' : oldLine++;
+    const after = sign === '-' ? '' : newLine++;
+    let tone = '';
+    if (sign === '+') {
+      added++;
+      tone = 'diff-add';
+    } else if (sign === '-') {
+      deleted++;
+      tone = 'diff-del';
+    }
+    rows.push(`<div class="diff-line ${tone}"><span>${before}</span><span>${after}</span><span class="sign">${sign}</span>${esc(line.slice(1))}</div>`);
+  }
+  return `<details class="card diff-file" data-key="diff-file-${esc(path)}" open>
+    <summary class="card-head">
+      <span>${esc(path)}</span>
+      <span class="badge badge-ok">+${added}</span>
+      <span class="badge badge-failed">-${deleted}</span>
+    </summary>
+    <div class="diff-code"><div class="diff-rows">${rows.join('')}</div></div>
+  </details>`;
+}
+
 function renderDiff(stat, patch, status) {
   if (!stat && !patch && !status) {
-    return '<div class="card"><div class="card-body" style="color:var(--text-muted);">当前无代码改动（只读审阅或尚未修改文件）。</div></div>';
+    return '<div class="card"><div class="card-body muted-note">当前无代码改动（只读审阅或尚未修改文件）。</div></div>';
   }
   let html = '';
   if (status) {
-    html += `<div class="card"><div class="card-head">工作区状态 (git status --short)</div><div class="card-body"><pre>${esc(status)}</pre></div></div>`;
-  }
-  if (stat) {
-    html += `<div class="card"><div class="card-head"><span>改动统计 (git diff --stat)</span></div><div class="card-body"><pre>${esc(stat)}</pre></div></div>`;
+    const rows = status.split('\n').filter(Boolean).map(line => {
+      const path = line.slice(3).split(' -> ').map(gitPath).join(' -> ');
+      return fileRow(line.slice(0, 2).trim(), path);
+    });
+    html += `<div class="card"><div class="card-head">工作区状态</div><div class="file-list">${rows.join('')}</div></div>`;
   }
   if (patch) {
-    const lines = patch.split('\n').map(line => {
-      if (line.startsWith('diff --git ')) return `<div class="diff-line diff-file">${esc(line.replace('diff --git ', ''))}</div>`;
-      if (line.startsWith('@@')) return `<div class="diff-line diff-hunk">${esc(line)}</div>`;
-      if (line.startsWith('+') && !line.startsWith('+++')) return `<div class="diff-line diff-add">${esc(line)}</div>`;
-      if (line.startsWith('-') && !line.startsWith('---')) return `<div class="diff-line diff-del">${esc(line)}</div>`;
-      return `<div class="diff-line">${esc(line)}</div>`;
-    }).join('');
-    html += `<div class="card"><div class="card-head"><span>详细变更 (git diff HEAD)</span></div><div>${lines}</div></div>`;
+    const [body, truncated] = patch.split(/^(… \[diff truncated.*)$/m);
+    html += body.split(/^diff --git /m).slice(1).map(renderDiffFile).join('');
+    if (truncated) html += `<div class="truncated">${esc(truncated)}</div>`;
+  } else if (stat) {
+    html += `<div class="card"><div class="card-head">改动统计</div><div class="card-body"><pre>${esc(stat)}</pre></div></div>`;
   }
   return html;
 }
@@ -1162,7 +1311,7 @@ function renderTimeline(d) {
   let html = '';
   if (d.prompt) {
     html += `
-      <details class="card" data-key="prompt" open>
+      <details class="card quiet" data-key="prompt" open>
         <summary class="card-head">
           <span>主控派发任务书</span>
           <span style="font-weight:400;color:var(--text-muted);">${d.prompt.length} 字符</span>
@@ -1193,35 +1342,34 @@ function renderTimeline(d) {
       html += `
         <div class="ev">
           <span class="ev-dot ${dotCls}"></span>
-          <details class="ev-card" data-key="event-${esc(e.id)}" ${failed ? 'open' : ''}>
+          <details class="ev-card terminal" data-key="event-${esc(e.id)}" ${failed ? 'open' : ''}>
             <summary class="ev-head">
-              <span class="ev-cmd" title="${esc(e.command)}">$ ${esc(e.command)}</span>
+              <span class="ev-cmd" title="${esc(e.command)}">${esc(e.command)}</span>
               ${pill}
             </summary>
             ${hasOut ? `<div class="ev-out"><pre>${esc(e.output)}</pre></div>` : ''}
           </details>
         </div>`;
     } else if (e.kind === 'file_change') {
-      const chips = (e.changes || []).map(c => `<span class="file-chip">${esc(c.kind || 'edit')}: ${esc(c.path || '')}</span>`).join('');
+      const codes = {add: 'A', update: 'M', edit: 'M', delete: 'D', rename: 'R'};
+      const rows = (e.changes || []).map(c => fileRow(codes[c.kind] || c.kind || 'M', c.path)).join('');
       html += `
         <div class="ev">
           <span class="ev-dot file"></span>
           <div class="ev-card">
-            <div class="ev-head" style="border-bottom:1px solid var(--border);background:var(--bg);">
+            <div class="ev-head">
               <span style="font-weight:600;color:var(--text-sec);">修改文件</span>
               <span class="badge badge-ok">${esc(e.status || 'completed')}</span>
             </div>
-            <div class="file-chips">${chips || '<span class="muted-note">文件已更新</span>'}</div>
+            <div class="file-list">${rows || '<span class="muted-note">文件已更新</span>'}</div>
           </div>
         </div>`;
     } else if (e.kind === 'agent_message') {
       html += `
         <div class="ev">
           <span class="ev-dot msg"></span>
-          <div class="ev-card">
-            <div class="ev-head" style="border-bottom:1px solid var(--border);background:var(--blue-bg);">
-              <span style="font-weight:600;color:var(--blue);">Codex 发言</span>
-            </div>
+          <div class="ev-card message">
+            <div class="ev-head">Codex 发言</div>
             <div class="ev-msg">${esc(e.text)}</div>
           </div>
         </div>`;
@@ -1229,7 +1377,7 @@ function renderTimeline(d) {
       html += `
         <div class="ev">
           <span class="ev-dot"></span>
-          <details class="ev-card" data-key="event-${esc(e.id)}">
+          <details class="ev-card quiet" data-key="event-${esc(e.id)}">
             <summary class="ev-head" style="color:var(--text-sec);"><span>思考摘要</span></summary>
             <div class="ev-reasoning">${esc(e.text)}</div>
           </details>
@@ -1251,22 +1399,27 @@ function renderTimeline(d) {
 
 function renderReport(output) {
   const raw = `<pre>${esc(output || '（尚未生成最终回复）')}</pre>`;
+  const plain = `<div class="card"><div class="card-body">${raw}</div></div>`;
   let report;
   try {
     report = JSON.parse(output);
   } catch {
-    return raw;
+    return plain;
   }
-  if (!report || typeof report !== 'object' || !('status' in report && 'summary' in report)) return raw;
+  if (typeof report?.status !== 'string' || typeof report.summary !== 'string'
+      || ![report.files_changed, report.commands_run, report.open_issues].every(Array.isArray)) return plain;
 
   function section(title, items, style = '') {
     const heading = `<h4>${title}</h4>`;
-    if (!Array.isArray(items) || !items.length) return heading + '<span class="muted-note">无</span>';
+    if (!items.length) return heading + '<span class="muted-note">无</span>';
     return heading + `<ul class="${style}">${items.map(item => `<li>${esc(item)}</li>`).join('')}</ul>`;
   }
   const tone = report.status === 'completed' ? 'ok' : report.status === 'failed' ? 'failed' : 'neutral';
-  return `<div class="report">
-    <strong class="badge badge-${tone}">${esc(report.status)}</strong>
+  return `<div class="card report">
+    <div class="report-top">
+      <strong class="badge badge-${tone}">${esc(report.status)}</strong>
+      <code>output.txt</code>
+    </div>
     <p>${esc(report.summary)}</p>
     ${section('改动文件', report.files_changed, 'files')}
     ${section('已跑命令', report.commands_run, 'commands')}
@@ -1276,7 +1429,7 @@ function renderReport(output) {
 }
 
 function renderOutput(d) {
-  let html = `<div class="card"><div class="card-head"><span>Codex 最终回复 (output.txt)</span></div><div class="card-body">${renderReport(d.output)}</div></div>`;
+  let html = renderReport(d.output);
   if (d.stderr && d.stderr.trim()) {
     html += `<div class="card"><div class="card-head" style="color:var(--red);"><span>错误日志 (stderr.log)</span></div><div class="card-body"><pre>${esc(d.stderr)}</pre></div></div>`;
   }
@@ -1287,9 +1440,10 @@ function renderMain(d) {
   if (!d) return;
   const u = d.usage || {};
   let tokenHtml = '';
-  if (u.input_tokens) {
-    const cachePct = u.cached_input_tokens ? Math.round((u.cached_input_tokens / u.input_tokens) * 100) : 0;
-    tokenHtml = `<span>Token 输入 <span class="stat-val">${u.input_tokens.toLocaleString()}</span>（缓存 ${cachePct}%）· 输出 <span class="stat-val">${(u.output_tokens || 0).toLocaleString()}</span></span>`;
+  if (u.input_tokens || u.output_tokens) {
+    const input = u.input_tokens || 0;
+    const cache = input ? Math.round((u.cached_input_tokens || 0) * 100 / input) + '%' : '暂无';
+    tokenHtml = `<span>本轮 Token 输入 ${input.toLocaleString()} · 输出 ${(u.output_tokens || 0).toLocaleString()} · 缓存 ${cache}</span>`;
   }
 
   let bodyHtml = '';
@@ -1313,17 +1467,18 @@ function renderMain(d) {
           <span class="timer">${fmtDur(d.elapsed_seconds)}</span>
         </div>
       </div>
-      <div class="chips">
-        <span class="chip">模式 <strong>${esc(d.mode)}</strong></span>
-        <span class="chip">模型 <strong>${esc(d.model)}</strong></span>
-        <span class="chip">推理 <strong>${esc(d.effort)}</strong></span>
-        ${d.use_worktree ? '<span class="chip">隔离 <strong>worktree</strong></span>' : ''}
-        ${d.session_id ? `<span class="chip copyable" title="点击复制 Session ID" data-copy="${esc(d.session_id)}" onclick="copyText(this.dataset.copy, this)">Session <strong>${esc(d.session_id.slice(0, 12))}…</strong></span>` : ''}
-        ${d.exec_dir ? `<span class="chip copyable" title="点击复制目录：${esc(d.exec_dir)}" data-copy="${esc(d.exec_dir)}" onclick="copyText(this.dataset.copy, this)">目录 <strong>${esc(d.exec_dir.split('/').slice(-2).join('/'))}</strong></span>` : ''}
-      </div>
-      <div class="stats-row">
-        <span>开始于 <span class="stat-val">${fmtTime(d.started_at)}</span></span>
-        ${tokenHtml}
+      <div class="metadata">
+        <div class="chips">
+          <span class="badge badge-${esc(d.mode)}">${esc(d.mode)}</span>
+          <span class="model">${esc(d.model)} · ${esc(d.effort)}</span>
+          ${d.use_worktree ? '<span class="badge badge-review">worktree</span>' : ''}
+        </div>
+        <div class="stats-row">
+          <span>开始于 ${fmtTime(d.started_at)}</span>
+          ${tokenHtml}
+          ${d.session_id ? `<button class="copyable" title="点击复制 Session ID" data-copy="${esc(d.session_id)}" onclick="copyText(this.dataset.copy, this)">Session <code>${esc(d.session_id.slice(0, 12))}…</code></button>` : ''}
+          ${d.exec_dir ? `<button class="copyable" title="点击复制目录：${esc(d.exec_dir)}" data-copy="${esc(d.exec_dir)}" onclick="copyText(this.dataset.copy, this)">目录 <code>${esc(d.exec_dir.split('/').slice(-2).join('/'))}</code></button>` : ''}
+        </div>
       </div>
       <div class="tabs">
         <div class="tab ${activeTab === 'timeline' ? 'active' : ''}" onclick="switchTab('timeline')">实时轨迹 <span class="tab-count" title="命令数">${d.commands_count || 0}</span></div>
