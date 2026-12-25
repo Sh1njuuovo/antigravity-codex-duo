@@ -93,7 +93,7 @@ if [[ -z "$CONVERSATION_ID" && -n "${ANTIGRAVITY_SOURCE_METADATA:-}" ]] && comma
 import json, os
 try:
     source = json.loads(os.environ["ANTIGRAVITY_SOURCE_METADATA"])
-    conversation_id = source.get("conversationId") or source.get("tool", {}).get("conversationId", "")
+    conversation_id = source.get("rootConversationId") or source.get("conversationId") or source.get("tool", {}).get("conversationId", "")
     if isinstance(conversation_id, str):
         print(conversation_id)
 except (json.JSONDecodeError, AttributeError):

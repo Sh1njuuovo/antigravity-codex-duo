@@ -122,6 +122,7 @@ cat "$HOME/event"
         cases = [
             (["--conversation", "cli"], "env", metadata, "cli"),
             ([], "env", metadata, "env"),
+            ([], "", '{"rootConversationId":"root","conversationId":"sub"}', "root"),
             ([], "", metadata, "source"),
             ([], "", '{"tool":{"conversationId":"nested"}}', "nested"),
             ([], "", "invalid", ""),
@@ -272,6 +273,8 @@ cat "$HOME/event"
         }])
         if shutil.which("node"):
             subprocess.run(["node", "--check", sidecar / "main.mjs"], check=True)
+        self.assertIn("window.sidecar?.conversationId", dashboard.HTML_PAGE)
+        self.assertIn("window.sidecar?.fetch", dashboard.HTML_PAGE)
 
     def test_http(self):
         run = self.runs / "test-run"

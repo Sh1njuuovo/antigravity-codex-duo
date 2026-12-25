@@ -1121,7 +1121,22 @@ applyTheme(initialTheme);
 let runs = [];
 let view = 'today';
 let activeConvId = '';
+let pinnedConvId = '';
 let initialLoad = true;
+
+function hostConversationId() {
+  const rawSearch = typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string'
+    ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+    : location.search;
+  return window.sidecar?.conversationId
+    || new URLSearchParams(rawSearch).get('conversationId')
+    || window.__DUO_HOST_CONV__
+    || '';
+}
+
+function apiFetch(url, options) {
+  return window.sidecar?.fetch ? window.sidecar.fetch(url, options) : fetch(url, options);
+}
 const mainPane = document.getElementById('mainPane');
 const waiting = mainPane.innerHTML;
 let selectedId = null;
@@ -1187,7 +1202,11 @@ function renderSidebar() {
     currentDetail = null;
     mainPane.innerHTML = waiting;
   }
-  if (selected?.conversation_id) activeConvId = selected.conversation_id;
+  if (pinnedConvId) {
+    activeConvId = pinnedConvId;
+  } else if (selected?.conversation_id) {
+    activeConvId = selected.conversation_id;
+  }
   document.getElementById('convView').disabled = !activeConvId;
   for (const name of ['conv', 'today', 'all']) {
     document.getElementById(name + 'View').setAttribute('aria-pressed', view === name);
@@ -1255,7 +1274,7 @@ function setView(name) {
 
 async function cleanupHistory() {
   if (!confirm('清理今天之前的历史记录？正在运行的任务会保留。')) return;
-  const res = await fetch('/api/runs/cleanup', {method: 'POST'});
+  const res = await apiFetch('/api/runs/cleanup', {method: 'POST'});
   if (res.ok) await refreshRuns();
 }
 
@@ -1548,7 +1567,7 @@ function switchTab(tab) {
 async function fetchDetail() {
   if (!selectedId) return;
   try {
-    const res = await fetch(`/api/run?id=${encodeURIComponent(selectedId)}`);
+    const res = await apiFetch(`/api/run?id=${encodeURIComponent(selectedId)}`);
     if (!res.ok) return;
     const data = await res.json();
     if (data.run_id !== selectedId) return;
@@ -1568,19 +1587,32 @@ async function fetchDetail() {
 function openHash() {
   const params = new URLSearchParams(location.hash.slice(1));
   const run = runs.find(r => r.run_id === params.get('run'));
-  const conv = params.get('conv') ?? (initialLoad && !params.has('run') && window.__DUO_HOST_CONV__);
-  if (conv) {
-    activeConvId = conv;
+  const hashConv = params.get('conv') || '';
+  const liveConv = hostConversationId();
+  if (hashConv) {
+    pinnedConvId = hashConv;
+    activeConvId = hashConv;
     view = 'conv';
-    selectedId = run?.conversation_id === conv ? run.run_id : null;
+    selectedId = run?.conversation_id === hashConv ? run.run_id : null;
+  } else if (liveConv && initialLoad && !params.has('run')) {
+    pinnedConvId = liveConv;
+    activeConvId = liveConv;
+    view = 'conv';
   } else if (run) {
     selectedId = run.run_id;
-    if (run.conversation_id) {
-      activeConvId = run.conversation_id;
-      if (initialLoad) view = 'conv';
+    if (liveConv) {
+      pinnedConvId = liveConv;
+      activeConvId = liveConv;
+    } else if (run.conversation_id) {
+      if (initialLoad) {
+        pinnedConvId = run.conversation_id;
+        view = 'conv';
+      }
+      if (!pinnedConvId) activeConvId = run.conversation_id;
     } else if (view === 'conv') {
       view = 'all';
     }
+    if (view === 'conv' && run.conversation_id !== activeConvId) view = 'all';
     if (view === 'today' && runDay(run) !== dateFormat.format(new Date())) view = 'all';
   }
 }
@@ -1593,11 +1625,20 @@ window.addEventListener('hashchange', () => {
 
 async function refreshRuns() {
   try {
-    const res = await fetch('/api/runs?all=1');
+    const res = await apiFetch('/api/runs?all=1');
     if (!res.ok) return;
     const previousIds = new Set(runs.map(r => r.run_id));
     runs = await res.json();
     runs.sort((a, b) => b.started_at - a.started_at);
+    const liveConv = hostConversationId();
+    if (liveConv && liveConv !== pinnedConvId) {
+      pinnedConvId = liveConv;
+      activeConvId = liveConv;
+      if (!initialLoad && view === 'conv') {
+        selectedId = null;
+        currentDetail = null;
+      }
+    }
     if (initialLoad) {
       openHash();
       initialLoad = false;
