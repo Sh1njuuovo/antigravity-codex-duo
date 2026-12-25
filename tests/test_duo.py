@@ -79,6 +79,7 @@ cat "$HOME/event"
         cases = [
             ("--unknown",), ("--model",), ("--out", "--no-ui"),
             ("--conversation",), ("--conversation", "--no-ui"),
+            ("--title",), ("--title", "--no-ui"),
             ("--mode", "invalid"), ("--cd", "missing"),
             ("--mode", "review", "--worktree"), ("--mode", "resume", "--worktree"),
         ]
@@ -88,6 +89,33 @@ cat "$HOME/event"
         self.run_duo(code=2)
         self.run_duo("--prompt-file", "missing", code=2)
         self.assertFalse(self.runs.exists())
+
+    def test_run_title(self):
+        title = "优化 Codex 侧边栏"
+        self.run_duo("--prompt-file", "../prompt", "--title", title)
+        run, = self.runs.iterdir()
+        self.assertEqual(json.loads((run / "meta.json").read_text())["title"], title)
+        self.assertEqual(dashboard.load_run_summary(run)["title"], title)
+
+    def test_extract_title(self):
+        cases = [
+            ("## 目标\n修改布局\n# 看板侧边栏", "看板侧边栏"),
+            ("任务说明\n## 目标\n\n- 请帮我为 `看板` 增加筛选。保留布局", "增加筛选"),
+            ("## Goal\n帮我对 `dashboard.py` 做一轮代码审查！", "代码审查"),
+            ("## Objective\n1. 请优化 `main.mjs`. Keep tests.", "优化 main.mjs"),
+        ]
+        for prompt, expected in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(dashboard.extract_title(prompt, "exec"), expected)
+
+    def test_files_preview(self):
+        parsed = dashboard.parse_events_file(self.repo / "events.jsonl")
+        parsed["files_changed"] = [
+            "src/dashboard.py", "ui/main.mjs", "old/dashboard.py", "tests/test_duo.py", "other.py",
+        ]
+        summary = dashboard.load_run_summary(self.repo, {}, parsed)
+        self.assertEqual(summary["files_preview"], ["dashboard.py", "main.mjs", "test_duo.py"])
+        self.assertEqual(summary["files_changed_count"], 5)
 
     def test_conversation_id(self):
         metadata = '{"conversationId":"source","tool":{"conversationId":"nested"}}'

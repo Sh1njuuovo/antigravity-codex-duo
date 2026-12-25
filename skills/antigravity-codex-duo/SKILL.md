@@ -70,11 +70,12 @@ description: >-
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode exec \
   --effort high \
+  --title "6-16字动宾短标题" \
   --cd /path/to/workspace \
   --prompt-file /tmp/codex-task.md
 ```
 
-*(需要指定特定模型时追加 `--model <slug>`；不传则自动使用 `~/.codex/config.toml` 当前默认模型。`exec`/`resume` 默认启用 `report.schema.json` 精简结构化收口，如中转站不兼容可加 `--no-schema` 或 `CODEX_DUO_NO_SCHEMA=1` 关闭。可通过 `--no-ui` 或 `CODEX_DUO_NO_UI=1` 禁用看板，`CODEX_DUO_PORT` 修改端口，`--mode ui` 手动打开看板。)*
+*(每次派单请传 `--title`，用 6-16 字动宾短标题概括动作核心，如“实现限流滑动窗口”、“复查并发边界”，不带“为某某项目”前缀，方便在侧边栏一眼分辨任务。需要指定特定模型时追加 `--model <slug>`；不传则自动使用 `~/.codex/config.toml` 当前默认模型。`exec`/`resume` 默认启用 `report.schema.json` 精简结构化收口，如中转站不兼容可加 `--no-schema` 或 `CODEX_DUO_NO_SCHEMA=1` 关闭。可通过 `--no-ui` 或 `CODEX_DUO_NO_UI=1` 禁用看板，`CODEX_DUO_PORT` 修改端口，`--mode ui` 手动打开看板。)*
 
 - 大范围高风险重构或脏工作区可追加 `--worktree`，在独立 Git worktree 中执行。脚本输出的 `EXEC_DIR` 和 `SESSION_ID` 会标明实际执行目录与本次会话 ID；验收通过后，由主控把改动合回主仓库并提醒清理临时 worktree，避免长期残留。
 - **续接 vs 开新窗规则**：
@@ -84,6 +85,7 @@ description: >-
       --mode resume \
       --session <SESSION_ID> \
       --effort medium \
+      --title "返工简短标题" \
       --cd <EXEC_DIR> \
       --prompt-file /tmp/codex-fix.md
     ```
@@ -97,6 +99,7 @@ description: >-
 ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex-duo/scripts/run_codex.sh \
   --mode review \
   --effort high \
+  --title "只读查错简短标题" \
   --cd /path/to/workspace \
   --prompt-file /tmp/codex-review.md
 ```

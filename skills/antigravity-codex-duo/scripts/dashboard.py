@@ -55,25 +55,35 @@ def is_pid_alive(pid: Optional[int]) -> bool:
 
 
 def extract_title(prompt_text: str, mode: str) -> str:
+    heading = re.search(r"^# [ \t]*(\S.*)", prompt_text, re.MULTILINE)
+    if heading:
+        h = heading.group(1).replace("`", "").strip()
+        return h if len(h) <= 36 else h[:35].rstrip() + "…"
+
+    fallback = ""
     in_goal = False
     for raw in prompt_text.splitlines():
         line = raw.strip()
         if not line:
             continue
         if line.startswith("##"):
-            heading = line.lstrip("#").strip()
-            if heading in ("目标", "Goal", "Objective"):
-                in_goal = True
-            else:
-                in_goal = False
+            in_goal = line[2:].strip() in ("目标", "Goal", "Objective")
             continue
         if line.startswith("#") or line.startswith("---"):
             continue
         cleaned = re.sub(r"^[0-9]+[\.\)]\s*|^[-*]\s*", "", line)
-        if cleaned:
-            if in_goal or len(cleaned) >= 4:
-                return cleaned[:72] + ("…" if len(cleaned) > 72 else "")
-    return f"Codex {mode} run"
+        cleaned = cleaned.replace("`", "").strip()
+        cleaned = re.sub(r"^(?:请帮我|帮我|请)\s*", "", cleaned)
+        cleaned = re.sub(r"^(?:为\s*\S+\s+|对\s*\S+?\s*做一轮\s*)", "", cleaned)
+        sentence = re.split(r"[。！？!?；;]|\.(?=\s|$)", cleaned, maxsplit=1)[0].strip()
+        if not sentence:
+            continue
+        title = sentence if len(sentence) <= 36 else sentence[:35].rstrip() + "…"
+        if in_goal:
+            return title
+        if not fallback:
+            fallback = title
+    return fallback or f"Codex {mode} run"
 
 
 def resolve_rollout_cwd(session_id: str) -> Optional[str]:
@@ -317,6 +327,7 @@ def load_run_summary(run_dir: Path, meta=None, parsed=None) -> Optional[Dict[str
         "exit_code": meta.get("exit_code"),
         "commands_count": parsed["commands_count"],
         "files_changed_count": len(parsed["files_changed"]),
+        "files_preview": list(dict.fromkeys(Path(p).name for p in parsed["files_changed"]))[:3],
         "usage": parsed["usage"],
     }
 
@@ -679,6 +690,14 @@ HTML_PAGE = r"""<!DOCTYPE html>
     text-overflow: ellipsis;
     flex: 1;
   }
+  .run-item-sub {
+    font: 11px/1.3 var(--mono);
+    color: var(--text-muted);
+    margin: 0 0 3px 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .run-item-meta {
     display: flex;
     align-items: center;
@@ -1022,6 +1041,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .run-filters { margin: 8px 0 0; }
     .runs-list { flex: none; max-height: min(26vh, 220px); padding: 4px; }
     .run-day, .run-item { padding: 6px 8px; margin-bottom: 0; }
+    .run-item-sub { margin-bottom: 2px; font-size: 10.5px; }
     .main, .content { overflow: visible; }
     .header { padding: 12px 12px 0; }
     .header-top { flex-wrap: wrap; }
@@ -1204,12 +1224,19 @@ function renderSidebar() {
     const label = day === today ? '今天' : day === yesterday ? '昨天' : day;
     const heading = view !== 'today' && day !== previousDay ? `<div class="run-day">${label}</div>` : '';
     previousDay = day;
+    let subtitle = (r.files_preview || []).slice(0, 2).join(' · ');
+    if (!subtitle) {
+      subtitle = (r.workdir || '').split('/').filter(Boolean).pop();
+    } else if (r.files_changed_count > 2) {
+      subtitle += ` +${r.files_changed_count - 2}`;
+    }
     return `${heading}
     <div class="run-item ${r.run_id === selectedId ? 'active' : ''}" data-run="${esc(r.run_id)}" onclick="location.hash = 'run=' + this.dataset.run">
       <div class="run-item-top">
         <span class="dot dot-${esc(r.status)}"></span>
         <span class="run-item-title" title="${esc(r.title)}">${esc(r.title)}</span>
       </div>
+      ${subtitle ? `<div class="run-item-sub">${esc(subtitle)}</div>` : ''}
       <div class="run-item-meta">
         <span class="badge badge-${esc(r.mode)}">${esc(r.mode)}</span>
         <span>${esc(r.model)}</span>

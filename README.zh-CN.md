@@ -166,6 +166,7 @@ chmod +x ~/.gemini/config/plugins/antigravity-codex-duo/skills/antigravity-codex
 * `--model`：可选，指定 Codex 模型名称（默认读取 `CODEX_MODEL`；未设置时自动继承 `~/.codex/config.toml`）。
 * `--effort`：可选，推理档位（`low`、`medium`、`high`、`xhigh`、`max`、`ultra`；默认读取 `CODEX_EFFORT`；未设置时继承 `~/.codex/config.toml`）。
 * `--cd`：目标工作区目录。
+* `--title`：可选，在看板侧边栏展示的简短任务标题（省略时自动从任务书提炼并清理冗长前缀）。
 * `--worktree`：在独立托管的 Git worktree 中执行 `exec`（实际目录通过 `EXEC_DIR` 返回）。
 * `--out`：自定义 Codex 最终回复的输出文件路径。
 * `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`：关闭 `exec` / `resume` 默认启用的 5 字段 `--output-schema` 结构化收口（适合不兼容 Structured Outputs 的中转站）。

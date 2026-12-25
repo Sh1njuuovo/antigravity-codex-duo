@@ -15,6 +15,7 @@ MODEL="${CODEX_MODEL:-}"
 EFFORT="${CODEX_EFFORT:-}"
 WORKDIR="$(pwd)"
 PROMPT_FILE=""
+TITLE=""
 OUT_FILE=""
 SESSION_ID=""
 CONVERSATION_ID="${CODEX_DUO_CONVERSATION_ID:-}"
@@ -22,7 +23,7 @@ USE_WORKTREE="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mode|--model|--effort|--cd|--prompt-file|--out|--session|--conversation)
+    --mode|--model|--effort|--cd|--prompt-file|--title|--out|--session|--conversation)
       if [[ -z "${2:-}" || "${2:-}" == --* ]]; then
         echo "ERROR: $1 requires a value" >&2
         exit 2
@@ -35,6 +36,7 @@ while [[ $# -gt 0 ]]; do
     --effort) EFFORT="$2"; shift 2 ;;
     --cd) WORKDIR="$2"; shift 2 ;;
     --prompt-file) PROMPT_FILE="$2"; shift 2 ;;
+    --title) TITLE="$2"; shift 2 ;;
     --out) OUT_FILE="$2"; shift 2 ;;
     --session) SESSION_ID="$2"; shift 2 ;;
     --conversation) CONVERSATION_ID="$2"; shift 2 ;;
@@ -193,15 +195,16 @@ write_meta() {
   local edir="$4"
   local sid="$5"
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" "$CONVERSATION_ID" <<'PY'
+    python3 - "$RUN_DIR/meta.json" "$st" "$rc" "$STARTED_AT" "$fin" "$MODE" "$EFFECTIVE_MODEL" "$EFFECTIVE_EFFORT" "$WORKDIR" "$edir" "$USE_WORKTREE" "$sid" "$$" "$OUT_FILE" "$CONVERSATION_ID" "$TITLE" <<'PY'
 import json, sys
-path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file, conversation_id = sys.argv[1:]
+path, st, rc, started, fin, mode, model, effort, workdir, edir, wt, sid, pid, output_file, conversation_id, title = sys.argv[1:]
 data = {
     "status": st,
     "exit_code": int(rc) if rc != "" else None,
     "started_at": int(started),
     "finished_at": int(fin) if fin != "" else None,
     "mode": mode,
+    "title": title,
     "model": model,
     "effort": effort,
     "workdir": workdir,

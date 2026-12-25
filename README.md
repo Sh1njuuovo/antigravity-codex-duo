@@ -166,6 +166,7 @@ Supported flags & environment variables:
 * `--model`: Optional Codex model slug override (defaults to `$CODEX_MODEL`, or inherits `~/.codex/config.toml` when unset).
 * `--effort`: Optional reasoning effort override (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`; defaults to `$CODEX_EFFORT`, or inherits `~/.codex/config.toml` when unset).
 * `--cd`: Target workspace directory.
+* `--title`: Optional short task title displayed in the dashboard sidebar (auto-extracted and trimmed from the prompt if omitted).
 * `--worktree`: Run `exec` inside an isolated managed Git worktree (the actual path is returned as `EXEC_DIR`).
 * `--out`: Optional output file path for Codex's final message.
 * `--no-schema` / `CODEX_DUO_NO_SCHEMA=1`: Disable the default 5-field `--output-schema` constraint on `exec` / `resume` (useful if a custom API relay does not support Structured Outputs).
